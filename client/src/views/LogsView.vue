@@ -80,7 +80,7 @@
 
         <el-table-column prop="operator" label="操作员" width="160">
           <template #default="{ row }">
-            <span class="font-semibold">{{ row.operator }}</span>
+            <span class="font-semibold">{{ formatOperator(row.operator) }}</span>
           </template>
         </el-table-column>
 
@@ -202,17 +202,26 @@ const getGatewayIp = (gwId: string) => {
 };
 
 const filteredLogs = computed(() => {
-  let list = logs.value;
-  if (store.auditLogs.length > 0 && !filters.operator && !filters.status && !filters.keyword) {
-    list = store.auditLogs;
-  }
+  const hasFilter = Boolean(filters.operator || filters.status || filters.keyword);
+  const combined = hasFilter
+    ? logs.value
+    : [...store.auditLogs, ...logs.value];
+
   const seen = new Set<number>();
-  return list.filter(item => {
-    if (seen.has(item.id)) return false;
+  const deduped: AuditLog[] = [];
+  for (const item of combined) {
+    if (seen.has(item.id)) continue;
     seen.add(item.id);
-    return true;
-  });
+    deduped.push(item);
+  }
+  return deduped.sort((a, b) => b.id - a.id);
 });
+
+const formatOperator = (operator: string) => {
+  if (!operator) return '-';
+  const matched = store.users.find(u => u.username === operator);
+  return matched?.name || operator;
+};
 
 const formatTime = (ts: string) => {
   if (!ts) return '-';
@@ -239,25 +248,27 @@ const exportCSV = () => {
     return;
   }
 
+  const escapeCsv = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
   const headers = ['ID', '时间', '操作员', '网关', '网关IP地址', '设备名称', '从站ID', '点位名称', '点位Key', '功能码', '寄存器地址', '修改前原始值', '本次下发值', '闭环回读值', '耗时(ms)', '状态', '错误信息'];
   const rows = filteredLogs.value.map(l => [
     l.id,
-    `"${l.timestamp}"`,
-    `"${l.operator}"`,
-    `"${l.gatewayName}"`,
-    `"${l.gatewayIp || getGatewayIp(l.gatewayId) || ''}"`,
-    `"${l.deviceName}"`,
+    escapeCsv(l.timestamp),
+    escapeCsv(formatOperator(l.operator)),
+    escapeCsv(l.gatewayName),
+    escapeCsv(l.gatewayIp || getGatewayIp(l.gatewayId) || ''),
+    escapeCsv(l.deviceName),
     l.slaveId,
-    `"${l.pointName}"`,
-    `"${l.pointKey}"`,
+    escapeCsv(l.pointName),
+    escapeCsv(l.pointKey),
     l.functionCode,
     l.address,
     typeof l.previousValue === 'boolean' ? (l.previousValue ? 1 : 0) : (l.previousValue ?? ''),
     typeof l.value === 'boolean' ? (l.value ? 1 : 0) : l.value,
     typeof l.readbackValue === 'boolean' ? (l.readbackValue ? 1 : 0) : (l.readbackValue ?? ''),
     l.executionTimeMs ?? '',
-    l.status,
-    `"${(l.errorMsg || '').replace(/"/g, '""')}"`
+    escapeCsv(l.status),
+    escapeCsv(l.errorMsg || '')
   ]);
 
   const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');

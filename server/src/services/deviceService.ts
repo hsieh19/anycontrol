@@ -3,6 +3,10 @@ import { modbusClientManager } from '../infrastructure/modbusClient';
 import { Gateway, ControlledDevice } from '../domain/types';
 
 export class DeviceService {
+  private static readonly HTTP_MGMT_TIMEOUT_MS = 5000;
+  private static readonly OFFLINE_FAILURE_THRESHOLD = 3;
+  private consecutiveFailures: Map<string, number> = new Map();
+
   // Gateways
   getGateways(): Gateway[] {
     return db.getGateways();
@@ -41,11 +45,13 @@ export class DeviceService {
   }
 
   deleteGateway(id: string): boolean {
+    this.consecutiveFailures.delete(id);
     return db.deleteGateway(id);
   }
 
   /**
    * 心跳与连接性探测 (以固件 HTTP 管理端口 managementPort 为核心判定依据，并拉取最新遥测)
+   * 注：HTTP 管理超时与 RS485 从站响应超时解耦（保底 5000ms），并对在线网关启用连续失败防抖
    */
   async testGateway(id: string): Promise<{ online: boolean; message: string; latencyMs?: number; telemetry?: any }> {
     const gw = db.getGatewayById(id);
@@ -61,7 +67,7 @@ export class DeviceService {
 
     const tryFetchStatus = async (port: number) => {
       const controller = new AbortController();
-      const timeoutMs = gw.timeout || 2000;
+      const timeoutMs = Math.max(gw.timeout || 2000, DeviceService.HTTP_MGMT_TIMEOUT_MS);
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const url = `http://${gw.ip}:${port}/api/sys/status`;
@@ -92,6 +98,7 @@ export class DeviceService {
     latencyMs = Date.now() - startTime;
 
     if (data) {
+      this.consecutiveFailures.set(id, 0);
       gw.status = 'ONLINE';
       gw.latencyMs = latencyMs;
       gw.wifiRssi = data.rssi;
@@ -100,6 +107,24 @@ export class DeviceService {
       gw.firmwareVersion = data.firmware || gw.firmwareVersion;
       isOnline = true;
     } else {
+      const failCount = (this.consecutiveFailures.get(id) || 0) + 1;
+      this.consecutiveFailures.set(id, failCount);
+
+      // 连续失败防抖：已在线网关单次偶发抖动不立即判离线，连续达到阈值才切换 OFFLINE
+      if (gw.status === 'ONLINE' && failCount < DeviceService.OFFLINE_FAILURE_THRESHOLD) {
+        return {
+          online: true,
+          message: `网关管理接口 (${mgmtPort}) 偶发超时 (${failCount}/${DeviceService.OFFLINE_FAILURE_THRESHOLD})，防抖保持在线`,
+          latencyMs: gw.latencyMs,
+          telemetry: {
+            latencyMs: gw.latencyMs,
+            wifiRssi: gw.wifiRssi,
+            ramUsage: gw.ramUsage,
+            chipTemp: gw.chipTemp
+          }
+        };
+      }
+
       gw.status = 'OFFLINE';
       gw.latencyMs = undefined;
       gw.wifiRssi = undefined;
@@ -161,20 +186,26 @@ export class DeviceService {
         pushMsg = data.message || pushMsg;
         // W6 修复：仅在 HTTP 推送成功时才标记为 ONLINE
         gw.status = 'ONLINE';
+      } else {
+        pushSuccess = false;
+        pushMsg = `现场网关 [${gw.name}] (${gw.ip}:${gw.managementPort || 80}) 返回异常状态 (HTTP ${res.status})，配置未同步至硬件`;
       }
     } catch (e: any) {
       // 现场设备未连接时记录警告，不修改当前在线状态
       pushSuccess = false;
-      console.warn(`[Push Config] 向物理设备 (${gw.ip}:${gw.managementPort || 80}) 发送失败: ${e.message}，已同步本地数据。`);
+      pushMsg = `无法连接现场网关 [${gw.name}] (${gw.ip}:${gw.managementPort || 80}): ${e.message}，配置仅保存在本地`;
+      console.warn(`[Push Config] 向物理设备 (${gw.ip}:${gw.managementPort || 80}) 发送失败: ${e.message}，已保留本地数据。`);
     }
 
-    gw.lastSyncTime = new Date().toISOString();
+    if (pushSuccess) {
+      gw.lastSyncTime = new Date().toISOString();
+    }
     db.saveGateway(gw);
 
     return {
-      success: true,
+      success: pushSuccess,
       message: pushMsg,
-      syncedAt: gw.lastSyncTime,
+      syncedAt: gw.lastSyncTime || '',
       payloadSummary: configPayload
     };
   }
@@ -199,7 +230,8 @@ export class DeviceService {
 
     const tryFetchReport = async (port: number) => {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      const timeoutMs = Math.max(gw.timeout || 2000, DeviceService.HTTP_MGMT_TIMEOUT_MS);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       try {
         const url = `http://${gw.ip}:${port}/api/sys/status`;
         const res = await fetch(url, { signal: controller.signal });
@@ -244,6 +276,7 @@ export class DeviceService {
         master2Frames: data.master2Frames || 0,
         busCrcErrors: data.busCrcErrors || 0
       };
+      this.consecutiveFailures.set(id, 0);
       gw.firmwareVersion = report.firmware;
       gw.latencyMs = report.networkLatencyMs;
       gw.wifiRssi = report.rssi;
@@ -252,11 +285,15 @@ export class DeviceService {
       gw.status = 'ONLINE';
       isOnline = true;
     } else {
-      gw.status = 'OFFLINE';
-      gw.latencyMs = undefined;
-      gw.wifiRssi = undefined;
-      gw.ramUsage = undefined;
-      gw.chipTemp = undefined;
+      const failCount = (this.consecutiveFailures.get(id) || 0) + 1;
+      this.consecutiveFailures.set(id, failCount);
+      if (gw.status !== 'ONLINE' || failCount >= DeviceService.OFFLINE_FAILURE_THRESHOLD) {
+        gw.status = 'OFFLINE';
+        gw.latencyMs = undefined;
+        gw.wifiRssi = undefined;
+        gw.ramUsage = undefined;
+        gw.chipTemp = undefined;
+      }
       console.warn(`[Pull Config] 无法连接固件 HTTP 接口 (${gw.ip}:${mgmtPort})`);
     }
 

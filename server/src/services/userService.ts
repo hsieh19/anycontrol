@@ -1,4 +1,4 @@
-﻿import bcrypt from "bcryptjs";
+import bcrypt from "bcryptjs";
 import { db } from "../infrastructure/db";
 import { User, AuditLog } from "../domain/types";
 
@@ -77,7 +77,11 @@ export class AuditService {
     status?: string;
     keyword?: string;
   }): AuditLog[] {
-    let logs = db.getAuditLogs(query.limit || 200);
+    const userNameMap = new Map(db.getUsers().map((u) => [u.username, u.name]));
+    let logs = db.getAuditLogs(query.limit || 200).map((l) => ({
+      ...l,
+      operator: userNameMap.get(l.operator) || l.operator,
+    }));
 
     if (query.operator) {
       logs = logs.filter((l) =>

@@ -145,14 +145,22 @@ apiRouter.post("/feishu/login", async (req: Request, res: Response) => {
 // =======================
 // 1. 控制下发与状态读取 (需要认证)
 // =======================
-apiRouter.post("/control", authenticate, async (req: AuthRequest, res: Response) => {
+apiRouter.post("/control", authenticate, requireRole("ADMIN", "OPERATOR"), async (req: AuthRequest, res: Response) => {
   try {
     const { operator, deviceId, pointKey, value } = req.body;
     if (!deviceId || !pointKey || value === undefined) {
       return res.status(400).json({ success: false, message: "参数不完整 (需要 deviceId, pointKey, value)" });
     }
-    // 以 JWT 中的用户名作为审计操作员（更可靠）
-    const auditOperator = req.user?.username || operator || "现场操作员";
+    const liveUser = req.user ? db.getUserById(req.user.id) : undefined;
+    // 非 ADMIN 用户校验受控设备白名单权限
+    if (req.user && req.user.role !== "ADMIN") {
+      const allowedDeviceIds = liveUser?.allowedDeviceIds || [];
+      if (!allowedDeviceIds.includes(deviceId)) {
+        return res.status(403).json({ success: false, message: "权限不足：当前账号未被授予该设备的控制权限" });
+      }
+    }
+    // 优先使用数据库中的真实姓名作为审计操作员，其次回退用户名
+    const auditOperator = liveUser?.name || req.user?.username || operator || "现场操作员";
     const result = await controlService.executeCommand({ operator: auditOperator, deviceId, pointKey, value });
     if (!result.success) return res.status(500).json(result);
     return res.json(result);
@@ -177,7 +185,7 @@ apiRouter.get("/gateways", authenticate, (req: Request, res: Response) => {
   res.json({ success: true, data: deviceService.getGateways() });
 });
 
-apiRouter.post("/gateways", authenticate, (req: Request, res: Response) => {
+apiRouter.post("/gateways", authenticate, requireRole("ADMIN", "OPERATOR"), (req: Request, res: Response) => {
   const gw = deviceService.saveGateway(req.body);
   res.json({ success: true, data: gw });
 });
@@ -236,7 +244,7 @@ apiRouter.get("/devices", authenticate, (req: Request, res: Response) => {
   res.json({ success: true, data: deviceService.getDevices() });
 });
 
-apiRouter.post("/devices", authenticate, (req: Request, res: Response) => {
+apiRouter.post("/devices", authenticate, requireRole("ADMIN", "OPERATOR"), (req: Request, res: Response) => {
   const dev = deviceService.saveDevice(req.body);
   res.json({ success: true, data: dev });
 });

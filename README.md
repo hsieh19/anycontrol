@@ -1,6 +1,6 @@
 # ⚡ AnyControl (工业智能网关与控制审计平台)
 
-[![Version: 1.0.3](https://img.shields.io/badge/Version-1.0.3-brightgreen.svg)](CHANGELOG.md)
+[![Version: 1.0.4](https://img.shields.io/badge/Version-1.0.4-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node: >=20](https://img.shields.io/badge/Node->=20-green.svg)](https://nodejs.org/)
 [![Gateway: AnyPort-ESP32](https://img.shields.io/badge/Gateway-AnyPort--ESP32-red.svg)](https://github.com/hsieh19/anyport-esp32)
@@ -32,8 +32,10 @@
 - **飞书 SSO 免登**：支持企业自建飞书应用扫码登录与 OAuth 授权免登。
 - **安全灾备**：系统全量配置一键导出与灾难恢复（仅限系统管理员）。
 
-### 5. ⚡ 网关固件协同与在线维护
-- **全生命周期维护**：配套网关基于 AnyPort-ESP32 架构，支持通过 Web 界面或云端进行在线配置热重载与 A/B 分区 OTA 升级。
+### 5. 🤖 开放 API 与本地 AI 自动化集成
+- **完整接口文档**：详见 [API.md](API.md)，提供 RESTful API、WebSocket 实时审计通道、Docker 多场景暴露指南及 Python / cURL 自动化示例。
+- **语义化点位描述**：协议点位支持配置状态含义说明（如 `0=关机，1=开机`），同时展示于控制面板并可供本地 AI 读取理解。
+- **网关固件协同与在线维护**：配套网关基于 AnyPort-ESP32 架构，支持通过 Web 界面或云端进行在线配置热重载与 A/B 分区 OTA 升级。
 
 ---
 
@@ -149,6 +151,7 @@ anycontrol/
 │   ├── src/middleware/  # JWT 身份认证与角色鉴权中间件
 │   ├── src/services/    # 设备服务、控制服务、协议服务、用户审计服务
 │   └── src/routes.ts    # RESTful API 路由
+├── API.md               # HTTP & WebSocket API 文档（含 Docker 暴露与 AI 自动化示例）
 ├── Dockerfile           # 生产级多阶段构建 Dockerfile
 └── docker-compose.yml   # 容器化部署编排配置
 

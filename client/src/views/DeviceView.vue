@@ -689,6 +689,13 @@ const confirmAndExecutePush = async () => {
       });
       pushConfirmVisible.value = false;
       await loadData();
+    } else {
+      ElNotification({
+        title: '硬件同步未成功',
+        message: res.message || '无法连接现场网关管理端口，配置仅保存在本地',
+        type: 'warning',
+        duration: 5000
+      });
     }
   } catch (e: any) {
     ElNotification({
@@ -913,13 +920,15 @@ const handleDeleteDevice = (dev: ControlledDevice) => {
 
 onMounted(async () => {
   await loadData();
-  // 初次加载后立即静默探活网关与从站
-  for (const gw of gateways.value) {
-    await silentHeartbeatCheck(gw);
-    if (gw.status === 'ONLINE') {
-      silentProbeSlavesForGw(gw.id);
-    }
-  }
+  // 初次加载后并行静默探活所有网关与在线从站，避免单网关离线串行阻塞
+  await Promise.allSettled(
+    gateways.value.map(async (gw) => {
+      await silentHeartbeatCheck(gw);
+      if (gw.status === 'ONLINE') {
+        await silentProbeSlavesForGw(gw.id);
+      }
+    })
+  );
   startHeartbeatPolling();
 });
 

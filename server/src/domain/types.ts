@@ -43,6 +43,7 @@ export interface ControlPoint {
   id: string;
   name: string; // 点位中文名称 如: 1号泵启停
   key: string;  // 点位标识 如: pump_1_switch
+  description?: string; // 点位描述/状态值说明 如: 0=关机, 1=开机
   functionCode: FunctionCode; // Modbus功能码
   address: number; // 寄存器地址 (0-65535)
   dataType: DataType;

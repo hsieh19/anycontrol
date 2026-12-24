@@ -184,6 +184,12 @@
                 </div>
               </div>
 
+              <!-- Point Description / State Legend -->
+              <div v-if="point.description" class="point-description-bar">
+                <span class="desc-icon">ℹ️</span>
+                <span class="desc-text">{{ point.description }}</span>
+              </div>
+
               <!-- Live Readback Value Status -->
               <div class="current-value-display">
                 <div class="val-label">当前回读物理状态</div>
@@ -241,10 +247,10 @@
                   <div class="input-row">
                     <el-input-number
                       v-model="inputValues[point.key]"
-                      :min="point.minValue !== undefined ? point.minValue : 0"
-                      :max="point.maxValue !== undefined ? point.maxValue : 65535"
-                      :step="point.step || 1"
-                      :precision="point.scale && point.scale < 1 ? 1 : 0"
+                      :min="getPointMin(point)"
+                      :max="getPointMax(point)"
+                      :step="getPointStep(point)"
+                      :precision="getPointPrecision(point)"
                       size="default"
                       :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
                       class="custom-number-input"
@@ -328,6 +334,10 @@
           <div class="detail-row">
             <span class="label">寄存器地址：</span>
             <span class="value font-mono">Addr {{ pendingCommand.point.address }} (FC 0{{ pendingCommand.point.functionCode }})</span>
+          </div>
+          <div v-if="pendingCommand.point.description" class="detail-row">
+            <span class="label">点位说明：</span>
+            <span class="value desc-highlight">{{ pendingCommand.point.description }}</span>
           </div>
 
           <!-- 拆分为左右两列参数变更对比卡片 -->
@@ -508,6 +518,46 @@ const getFcTagType = (fc: number) => {
     case 16: return 'warning';
     default: return 'info';
   }
+};
+
+const getPointMin = (point: ControlPoint): number => {
+  if (point.minValue !== undefined) return point.minValue;
+  const scale = point.scale || 1;
+  switch (point.dataType) {
+    case 'INT16': return -32768 * scale;
+    case 'INT32': return -2147483648 * scale;
+    case 'FLOAT32': return -Infinity;
+    default: return 0;
+  }
+};
+
+const getPointMax = (point: ControlPoint): number => {
+  if (point.maxValue !== undefined) return point.maxValue;
+  const scale = point.scale || 1;
+  switch (point.dataType) {
+    case 'INT16': return 32767 * scale;
+    case 'UINT16': return 65535 * scale;
+    case 'INT32': return 2147483647 * scale;
+    case 'UINT32': return 4294967295 * scale;
+    case 'FLOAT32': return Infinity;
+    default: return 65535 * scale;
+  }
+};
+
+const getPointPrecision = (point: ControlPoint): number | undefined => {
+  if (point.dataType === 'FLOAT32') return undefined;
+  const scale = point.scale || 1;
+  if (scale >= 1) return 0;
+  const str = scale.toString();
+  const dotIdx = str.indexOf('.');
+  return dotIdx >= 0 ? str.length - dotIdx - 1 : 0;
+};
+
+const getPointStep = (point: ControlPoint): number => {
+  if (point.step !== undefined) return point.step;
+  if (point.dataType === 'FLOAT32') return 0.1;
+  if (point.scale && point.scale < 1) return point.scale;
+  return 1;
 };
 
 const formatValue = (val: any, point: ControlPoint) => {
@@ -1106,6 +1156,34 @@ onMounted(() => {
 .point-tags {
   display: flex;
   gap: 6px;
+}
+
+.point-description-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  border-left: 3px solid var(--accent-cyan);
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bae6fd;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.point-description-bar .desc-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.desc-highlight {
+  color: #bae6fd;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .current-value-display {

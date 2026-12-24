@@ -24,6 +24,37 @@ export function signToken(payload: JwtPayload): string {
 }
 
 /**
+ * 校验 JWT 令牌并同步数据库最新角色与状态（供 HTTP 中间件与 WebSocket 握手复用）
+ */
+export function verifyToken(token: string): { user?: JwtPayload; error?: string; statusCode?: number } {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+
+    // 实时同步数据库中用户的最新角色与启用状态，解决提权后 Token 角色滞后问题
+    const liveUser = db.getUserById(decoded.id);
+    if (liveUser) {
+      if (liveUser.status === 'DISABLED') {
+        return { error: '您的账号已被停用，请联系系统管理员', statusCode: 403 };
+      }
+      return {
+        user: {
+          id: liveUser.id,
+          username: liveUser.username,
+          role: liveUser.role
+        }
+      };
+    }
+
+    return { user: decoded };
+  } catch (e: any) {
+    const msg = e.name === 'TokenExpiredError'
+      ? '登录会话已过期（8小时），请重新登录'
+      : '认证令牌无效，请重新登录';
+    return { error: msg, statusCode: 401 };
+  }
+}
+
+/**
  * JWT 身份认证中间件
  * 从 Authorization: Bearer <token> 头部提取并验证令牌，并实时同步数据库中最新角色与状态
  */
@@ -34,31 +65,13 @@ export function authenticate(req: AuthRequest, res: Response, next: NextFunction
   }
 
   const token = authHeader.split(' ')[1];
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
-    
-    // 实时同步数据库中用户的最新角色与启用状态，解决提权后 Token 角色滞后问题
-    const liveUser = db.getUserById(decoded.id);
-    if (liveUser) {
-      if (liveUser.status === 'DISABLED') {
-        return res.status(403).json({ success: false, message: '您的账号已被停用，请联系系统管理员' });
-      }
-      req.user = {
-        id: liveUser.id,
-        username: liveUser.username,
-        role: liveUser.role
-      };
-    } else {
-      req.user = decoded;
-    }
-
-    next();
-  } catch (e: any) {
-    const msg = e.name === 'TokenExpiredError'
-      ? '登录会话已过期（8小时），请重新登录'
-      : '认证令牌无效，请重新登录';
-    return res.status(401).json({ success: false, message: msg });
+  const result = verifyToken(token);
+  if (!result.user) {
+    return res.status(result.statusCode || 401).json({ success: false, message: result.error });
   }
+
+  req.user = result.user;
+  next();
 }
 
 /**

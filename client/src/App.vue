@@ -602,7 +602,6 @@ const getRoleDisplayName = (role: string) => {
 };
 
 // Login & Feishu State
-const showLoginModal = ref(false);
 const feishuLoggingIn = ref(false);
 const passwordLoggingIn = ref(false);
 const isFeishuEnv = ref(/Lark|Feishu|LarkWebView|FeishuWebView/i.test(navigator.userAgent));
@@ -668,8 +667,8 @@ const handleFeishuLogin = async () => {
               if (loginRes.success && loginRes.data) {
                 store.setUser(loginRes.data.user, loginRes.data.token);
                 ElMessage.success(`飞书免登成功！欢迎：${loginRes.data.user.name}`);
-                showLoginModal.value = false;
                 await store.refreshAll();
+                store.initWebSocket();
               }
             }
           },

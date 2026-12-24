@@ -1,4 +1,4 @@
-﻿import ModbusRTU from "modbus-serial";
+import ModbusRTU from "modbus-serial";
 import PQueue from "p-queue";
 import { ControlPoint, DataType, ByteOrder } from "../domain/types";
 
@@ -54,6 +54,10 @@ function applyByteOrderEncode(buf: Buffer, order: ByteOrder): number[] {
 }
 
 function decodeFromWords(words: number[], dataType: DataType, byteOrder?: ByteOrder): number {
+  if (dataType === "INT16") {
+    const raw = words[0] ?? 0;
+    return raw > 0x7fff ? raw - 0x10000 : raw;
+  }
   if (words.length < 2 || (dataType !== "UINT32" && dataType !== "INT32" && dataType !== "FLOAT32")) {
     return words[0] ?? 0;
   }
@@ -147,7 +151,10 @@ class ModbusClientManager {
       const scale = point.scale || 1;
       let rawWriteVal: number | boolean = targetValue;
       if (point.dataType !== "BOOLEAN" && typeof targetValue === "number") {
-        rawWriteVal = Math.round(targetValue / scale);
+        // FLOAT32 保留浮点精度，整数类型再取整
+        rawWriteVal = point.dataType === "FLOAT32"
+          ? targetValue / scale
+          : Math.round(targetValue / scale);
       }
 
       try {
@@ -174,7 +181,8 @@ class ModbusClientManager {
             const words = encodeToWords(numVal, point.dataType, point.byteOrder);
             await client.writeRegisters(point.address, words);
           } else {
-            await client.writeRegister(point.address, numVal);
+            // INT16 负数按 16 位补码编码为无符号字写入
+            await client.writeRegister(point.address, numVal & 0xffff);
           }
 
           if (point.permission !== "WO") {
@@ -184,14 +192,14 @@ class ModbusClientManager {
               throw new Error(`闭环物理校验失败: 未能从寄存器 ${point.address} 回读数据`);
             }
 
-            // W2 修复：多寄存器时用 decodeFromWords 还原实际值
-            const rawActual = registerCount > 1
-              ? decodeFromWords(Array.from(readRes.data), point.dataType, point.byteOrder)
-              : readRes.data[0];
+            // 统一按数据类型解码（含 INT16 补码与 32 位字节序）
+            const rawActual = decodeFromWords(Array.from(readRes.data), point.dataType, point.byteOrder);
             const actualVal = rawActual * scale;
 
-            // W3 修复：分步判断容差，去掉错误的 && 短路逻辑
-            const tolerance = Math.max(scale * 0.5, 0.001);
+            // FLOAT32 使用相对+绝对浮点容差，整数类型使用半个刻度容差
+            const tolerance = point.dataType === "FLOAT32"
+              ? Math.max(Math.abs(Number(targetValue)) * 1e-4, 0.001)
+              : Math.max(scale * 0.5, 0.001);
             const diff = Math.abs(actualVal - Number(targetValue));
             if (diff > tolerance) {
               throw new Error(`闭环物理校验不匹配: 期望值 [${targetValue}], 实际回读 [${actualVal}] (容差 ±${tolerance})`);
@@ -249,16 +257,12 @@ class ModbusClientManager {
         } else if (point.functionCode === 4) {
           const res = await client.readInputRegisters(point.address, registerCount);
           if (!res.data) return { success: true, value: null };
-          const raw = registerCount > 1
-            ? decodeFromWords(Array.from(res.data), point.dataType, point.byteOrder)
-            : res.data[0];
+          const raw = decodeFromWords(Array.from(res.data), point.dataType, point.byteOrder);
           return { success: true, value: raw * scale };
         } else {
           const res = await client.readHoldingRegisters(point.address, registerCount);
           if (!res.data) return { success: true, value: null };
-          const raw = registerCount > 1
-            ? decodeFromWords(Array.from(res.data), point.dataType, point.byteOrder)
-            : res.data[0];
+          const raw = decodeFromWords(Array.from(res.data), point.dataType, point.byteOrder);
           return { success: true, value: raw * scale };
         }
       } catch (err: any) {

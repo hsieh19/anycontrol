@@ -37,6 +37,7 @@ export const useAppStore = defineStore('app', () => {
   };
 
   const logout = () => {
+    closeWebSocket();
     isLoggedIn.value = false;
     authToken.value = '';
     localStorage.removeItem('anycontrol_token');
@@ -138,10 +139,14 @@ export const useAppStore = defineStore('app', () => {
     }
   };
 
-  // Init WebSocket (单例模式与防重机制)
+  // Init WebSocket (单例模式、JWT 鉴权与防重机制)
   let reconnectTimer: any = null;
 
-  const initWebSocket = () => {
+  const closeWebSocket = () => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     if (ws) {
       try {
         ws.onopen = null;
@@ -152,14 +157,19 @@ export const useAppStore = defineStore('app', () => {
       } catch (e) {}
       ws = null;
     }
+    wsConnected.value = false;
+  };
 
-    if (reconnectTimer) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
+  const initWebSocket = () => {
+    closeWebSocket();
+
+    const token = authToken.value || localStorage.getItem('anycontrol_token') || '';
+    if (!isLoggedIn.value || !token) {
+      return;
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    const wsUrl = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
 
     try {
       ws = new WebSocket(wsUrl);
@@ -190,10 +200,15 @@ export const useAppStore = defineStore('app', () => {
         } catch (err) {}
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         wsConnected.value = false;
+        // 4001 表示鉴权失败，不再死循环重连；退出登录后也不重连
+        if (event.code === 4001 || !isLoggedIn.value) {
+          return;
+        }
         if (!reconnectTimer) {
           reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
             initWebSocket();
           }, 3000);
         }
@@ -239,6 +254,7 @@ export const useAppStore = defineStore('app', () => {
     triggerAddUser,
     refreshAll,
     initWebSocket,
+    closeWebSocket,
     appVersion
   };
 });

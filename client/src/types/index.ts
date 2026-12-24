@@ -50,6 +50,7 @@ export interface ControlPoint {
   id: string;
   name: string;
   key: string;
+  description?: string;
   functionCode: FunctionCode;
   address: number;
   dataType: DataType;

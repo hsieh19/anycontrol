@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import http from 'http';
 import { AuditLog } from '../domain/types';
+import { verifyToken } from '../middleware/auth';
 
 export class WsBroadcastManager {
   private wss: WebSocketServer | null = null;
@@ -8,9 +9,16 @@ export class WsBroadcastManager {
   public init(server: http.Server) {
     this.wss = new WebSocketServer({ server, path: '/ws' });
 
-    this.wss.on('connection', (ws: WebSocket) => {
-      // console.log('[WebSocket] 监控客户端建立连接');
-      
+    this.wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+      // 校验 URL 查询参数中的 JWT Token
+      const url = new URL(req.url || '', 'http://localhost');
+      const token = url.searchParams.get('token') || '';
+      const authResult = token ? verifyToken(token) : { error: '未提供认证令牌' };
+      if (!authResult.user) {
+        ws.close(4001, authResult.error || 'Unauthorized');
+        return;
+      }
+
       // 发送连接就绪心跳包
       ws.send(JSON.stringify({ type: 'CONNECTED', message: 'AnyControl WebSocket 审计通道就绪', timestamp: new Date().toISOString() }));
 

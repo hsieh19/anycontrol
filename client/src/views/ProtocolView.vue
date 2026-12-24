@@ -115,6 +115,13 @@
               </template>
             </el-table-column>
 
+            <el-table-column prop="description" label="点位描述" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="row.description" class="text-slate text-xs">{{ row.description }}</span>
+                <span v-else class="text-muted text-xs">-</span>
+              </template>
+            </el-table-column>
+
             <el-table-column label="操作" width="140" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" type="primary" link @click="openPointDialog(row)">编辑</el-button>
@@ -287,6 +294,15 @@
                 </el-form-item>
               </el-col>
             </el-row>
+
+            <el-form-item label="点位描述 / 状态说明">
+              <el-input
+                v-model="editingPoint.description"
+                type="textarea"
+                :rows="2"
+                placeholder="例如：0=关机，1=开机；或填写各状态值含义与注意事项"
+              />
+            </el-form-item>
           </el-form>
         </div>
 
@@ -427,6 +443,7 @@ const pointDialogVisible = ref(false);
 const editingPoint = reactive<Partial<ControlPoint>>({
   name: '',
   key: '',
+  description: '',
   functionCode: 6,
   address: 0,
   dataType: 'UINT16',
@@ -775,19 +792,29 @@ const handleDeleteTpl = (tpl: ControlProtocolTemplate) => {
 // Point Handlers
 const openPointDialog = (pt?: ControlPoint) => {
   if (pt) {
-    Object.assign(editingPoint, pt);
+    Object.assign(editingPoint, {
+      ...pt,
+      description: pt.description || '',
+      byteOrder: pt.byteOrder || 'ABCD'
+    });
   } else {
     Object.assign(editingPoint, {
       id: undefined,
       name: '',
       key: '',
+      description: '',
       functionCode: 6,
       address: (selectedTpl.value?.points.length || 0) * 1,
       dataType: 'UINT16',
       registerCount: 1,
+      byteOrder: 'ABCD',
       scale: 1,
       unit: '',
-      permission: 'RW'
+      permission: 'RW',
+      minValue: undefined,
+      maxValue: undefined,
+      defaultValue: undefined,
+      step: undefined
     });
   }
   pointDialogVisible.value = true;
@@ -802,19 +829,28 @@ const savePointForm = async () => {
 
   const pointList = [...selectedTpl.value.points];
   const pointId = editingPoint.id || `pt-${Date.now().toString(36)}`;
+  const is32Bit = ['FLOAT32', 'UINT32', 'INT32'].includes(editingPoint.dataType || '');
+  const trimmedDesc = (editingPoint.description || '').trim();
 
   const newPoint: ControlPoint = {
     id: pointId,
     name: editingPoint.name,
     key: editingPoint.key,
+    ...(trimmedDesc ? { description: trimmedDesc } : {}),
     functionCode: editingPoint.functionCode as FunctionCode,
     address: Number(editingPoint.address),
     dataType: editingPoint.dataType as any,
-    registerCount: Number(editingPoint.registerCount) || 1,
+    registerCount: Number(editingPoint.registerCount) || (is32Bit ? 2 : 1),
+    ...(is32Bit ? { byteOrder: (editingPoint.byteOrder || 'ABCD') as ByteOrder } : {}),
     scale: Number(editingPoint.scale) || 1,
     unit: editingPoint.unit || '',
     permission: editingPoint.permission as any,
-    defaultValue: editingPoint.dataType === 'BOOLEAN' ? false : 0
+    ...(editingPoint.minValue !== undefined ? { minValue: editingPoint.minValue } : {}),
+    ...(editingPoint.maxValue !== undefined ? { maxValue: editingPoint.maxValue } : {}),
+    ...(editingPoint.step !== undefined ? { step: editingPoint.step } : {}),
+    defaultValue: editingPoint.defaultValue !== undefined
+      ? editingPoint.defaultValue
+      : (editingPoint.dataType === 'BOOLEAN' ? false : 0)
   };
 
   const idx = pointList.findIndex(p => p.id === pointId);
