@@ -1,5 +1,6 @@
 import { db } from '../infrastructure/db';
 import { modbusClientManager } from '../infrastructure/modbusClient';
+import { wsManager } from '../infrastructure/wsServer';
 import { Gateway, ControlledDevice } from '../domain/types';
 
 export class DeviceService {
@@ -18,27 +19,37 @@ export class DeviceService {
 
   saveGateway(data: Partial<Gateway>): Gateway {
     const id = data.id || `gw-${Date.now().toString(36)}`;
+    const existing = data.id ? db.getGatewayById(id) : undefined;
+    const nextIp = data.ip ?? existing?.ip ?? '127.0.0.1';
+    const nextPort = data.port ?? existing?.port ?? 9502;
+
+    // 网关 IP 或 Modbus 端口发生变更时，主动释放旧 TCP 连接句柄
+    if (existing && (existing.ip !== nextIp || existing.port !== nextPort)) {
+      modbusClientManager.closeGatewayConnections(id);
+    }
+
     const gateway: Gateway = {
       id,
-      name: data.name || '新建Modbus网关',
-      ip: data.ip || '127.0.0.1',
-      managementPort: data.managementPort || 80,
-      port: data.port || 9502,
-      baud: data.baud || 9600,
-      dataBits: data.dataBits || 8,
-      parity: data.parity !== undefined ? data.parity : 0,
-      stopBits: data.stopBits || 1,
-      heartbeatInterval: data.heartbeatInterval || 30,
-      latencyMs: data.latencyMs,
-      wifiRssi: data.wifiRssi,
-      ramUsage: data.ramUsage,
-      chipTemp: data.chipTemp,
-      timeout: data.timeout || 2000,
-      status: data.status || 'ONLINE',
-      lastSyncTime: data.lastSyncTime,
-      firmwareVersion: data.firmwareVersion || 'v1.0.0',
-      description: data.description || '',
-      createdAt: data.createdAt || new Date().toISOString(),
+      name: data.name ?? existing?.name ?? '新建Modbus网关',
+      groupName: data.groupName !== undefined ? (data.groupName.trim() || undefined) : existing?.groupName,
+      ip: nextIp,
+      managementPort: data.managementPort ?? existing?.managementPort ?? 80,
+      port: nextPort,
+      baud: data.baud ?? existing?.baud ?? 9600,
+      dataBits: data.dataBits ?? existing?.dataBits ?? 8,
+      parity: data.parity !== undefined ? data.parity : (existing?.parity ?? 0),
+      stopBits: data.stopBits ?? existing?.stopBits ?? 1,
+      heartbeatInterval: data.heartbeatInterval ?? existing?.heartbeatInterval ?? 30,
+      latencyMs: data.latencyMs !== undefined ? data.latencyMs : existing?.latencyMs,
+      wifiRssi: data.wifiRssi !== undefined ? data.wifiRssi : existing?.wifiRssi,
+      ramUsage: data.ramUsage !== undefined ? data.ramUsage : existing?.ramUsage,
+      chipTemp: data.chipTemp !== undefined ? data.chipTemp : existing?.chipTemp,
+      timeout: data.timeout ?? existing?.timeout ?? 2000,
+      status: data.status ?? existing?.status ?? 'UNKNOWN',
+      lastSyncTime: data.lastSyncTime !== undefined ? data.lastSyncTime : existing?.lastSyncTime,
+      firmwareVersion: data.firmwareVersion !== undefined ? data.firmwareVersion : existing?.firmwareVersion,
+      description: data.description !== undefined ? data.description : (existing?.description ?? ''),
+      createdAt: data.createdAt ?? existing?.createdAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
     return db.saveGateway(gateway);
@@ -46,6 +57,7 @@ export class DeviceService {
 
   deleteGateway(id: string): boolean {
     this.consecutiveFailures.delete(id);
+    modbusClientManager.closeGatewayConnections(id);
     return db.deleteGateway(id);
   }
 
@@ -133,6 +145,7 @@ export class DeviceService {
     }
 
     db.saveGateway(gw);
+    wsManager.broadcastGatewayStatus(gw);
     return {
       online: isOnline,
       message: isOnline ? `双主站网关管理接口 (${mgmtPort}) 响应正常` : `网关管理接口 (${mgmtPort}) 未响应: ${errorMessage}`,
@@ -298,6 +311,7 @@ export class DeviceService {
     }
 
     db.saveGateway(gw);
+    wsManager.broadcastGatewayStatus(gw);
 
     return {
       success: isOnline,

@@ -26,6 +26,10 @@ export const useAppStore = defineStore('app', () => {
     status: 'ACTIVE'
   });
 
+  // RBAC 权限计算属性（与后端 routes.ts 权限矩阵保持一致）
+  const isAdmin = computed(() => currentUser.value?.role === 'ADMIN');
+  const canOperate = computed(() => ['ADMIN', 'OPERATOR'].includes(currentUser.value?.role || ''));
+
   const setUser = (user: User, token?: string) => {
     currentUser.value = user;
     isLoggedIn.value = true;
@@ -78,6 +82,32 @@ export const useAppStore = defineStore('app', () => {
   const deviceTree = ref<DeviceTreeNode[]>([]);
   const selectedDeviceId = ref<string>('');
   const controlTemplates = ref<ControlProtocolTemplate[]>([]);
+  const gatewayGroupOrder = ref<string[]>([]);
+
+  // 统一按持久化分组顺序排序（未记录的新分组按中文序排后，“未分组”固定最末）
+  const sortGroupNames = (names: string[]): string[] => {
+    const orderMap = new Map(gatewayGroupOrder.value.map((name, idx) => [name, idx]));
+    return [...names].sort((a, b) => {
+      if (a === '未分组') return 1;
+      if (b === '未分组') return -1;
+      const idxA = orderMap.has(a) ? orderMap.get(a)! : Number.MAX_SAFE_INTEGER;
+      const idxB = orderMap.has(b) ? orderMap.get(b)! : Number.MAX_SAFE_INTEGER;
+      if (idxA !== idxB) return idxA - idxB;
+      return a.localeCompare(b, 'zh-CN');
+    });
+  };
+
+  const updateGatewayGroupOrder = async (newOrder: string[]) => {
+    const prev = [...gatewayGroupOrder.value];
+    gatewayGroupOrder.value = [...newOrder];
+    try {
+      const saved = await api.saveGatewayGroupOrder(newOrder);
+      gatewayGroupOrder.value = saved;
+    } catch (e) {
+      gatewayGroupOrder.value = prev;
+      throw e;
+    }
+  };
 
   // Logs & Real-time WS
   const auditLogs = ref<AuditLog[]>([]);
@@ -110,16 +140,18 @@ export const useAppStore = defineStore('app', () => {
   // Fetch all core data
   const refreshAll = async () => {
     try {
-      const [tree, tpls, userList, logs] = await Promise.all([
+      const [tree, tpls, userList, logs, groupOrder] = await Promise.all([
         api.getDeviceTree(),
         api.getControlTemplates(),
         api.getUsers(),
-        api.getAuditLogs({ limit: 100 })
+        api.getAuditLogs({ limit: 100 }),
+        api.getGatewayGroupOrder().catch(() => [] as string[])
       ]);
       deviceTree.value = tree;
       controlTemplates.value = tpls;
       users.value = userList;
       auditLogs.value = logs;
+      gatewayGroupOrder.value = groupOrder;
 
       // 核心：自动同步当前登录用户的最新角色与权限信息（提权即刻生效）
       if (currentUser.value && userList && userList.length > 0) {
@@ -196,6 +228,27 @@ export const useAppStore = defineStore('app', () => {
             if (auditLogs.value.length > 300) {
               auditLogs.value = auditLogs.value.slice(0, 300);
             }
+          } else if (payload.type === 'GATEWAY_STATUS' && payload.data) {
+            const { gatewayId, status, latencyMs, wifiRssi, ramUsage, chipTemp, firmwareVersion, lastSyncTime } = payload.data;
+            const targetGw = deviceTree.value.find(g => g.id === gatewayId);
+            if (targetGw) {
+              targetGw.status = status;
+              targetGw.latencyMs = latencyMs;
+              targetGw.wifiRssi = wifiRssi;
+              targetGw.ramUsage = ramUsage;
+              targetGw.chipTemp = chipTemp;
+              if (firmwareVersion !== undefined) targetGw.firmwareVersion = firmwareVersion;
+              if (lastSyncTime !== undefined) targetGw.lastSyncTime = lastSyncTime;
+            }
+          } else if (payload.type === 'DEVICE_STATUS' && payload.data) {
+            const { deviceId, status } = payload.data;
+            for (const gw of deviceTree.value) {
+              const targetDev = gw.children.find(d => d.id === deviceId);
+              if (targetDev) {
+                targetDev.status = status;
+                break;
+              }
+            }
           }
         } catch (err) {}
       };
@@ -225,6 +278,7 @@ export const useAppStore = defineStore('app', () => {
   const openAddGatewayEvent = ref(0);
   const openAddProtocolEvent = ref(0);
   const openAddUserEvent = ref(0);
+  const deviceSearchText = ref('');
 
   const triggerAddGateway = () => { openAddGatewayEvent.value++; };
   const triggerAddProtocol = () => { openAddProtocolEvent.value++; };
@@ -234,6 +288,8 @@ export const useAppStore = defineStore('app', () => {
     currentTab,
     users,
     currentUser,
+    isAdmin,
+    canOperate,
     isLoggedIn,
     authToken,
     setUser,
@@ -244,11 +300,15 @@ export const useAppStore = defineStore('app', () => {
     selectedDevice,
     selectedTemplate,
     controlTemplates,
+    gatewayGroupOrder,
+    sortGroupNames,
+    updateGatewayGroupOrder,
     auditLogs,
     wsConnected,
     openAddGatewayEvent,
     openAddProtocolEvent,
     openAddUserEvent,
+    deviceSearchText,
     triggerAddGateway,
     triggerAddProtocol,
     triggerAddUser,

@@ -1,6 +1,6 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import http from 'http';
-import { AuditLog } from '../domain/types';
+import { AuditLog, Gateway } from '../domain/types';
 import { verifyToken } from '../middleware/auth';
 
 export class WsBroadcastManager {
@@ -60,6 +60,31 @@ export class WsBroadcastManager {
     const payload = JSON.stringify({
       type: 'DEVICE_STATUS',
       data: { deviceId, status, timestamp: new Date().toISOString() }
+    });
+
+    this.wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload);
+      }
+    });
+  }
+
+  public broadcastGatewayStatus(gateway: Gateway) {
+    if (!this.wss) return;
+
+    const payload = JSON.stringify({
+      type: 'GATEWAY_STATUS',
+      data: {
+        gatewayId: gateway.id,
+        status: gateway.status,
+        latencyMs: gateway.latencyMs,
+        wifiRssi: gateway.wifiRssi,
+        ramUsage: gateway.ramUsage,
+        chipTemp: gateway.chipTemp,
+        firmwareVersion: gateway.firmwareVersion,
+        lastSyncTime: gateway.lastSyncTime,
+        timestamp: new Date().toISOString()
+      }
     });
 
     this.wss.clients.forEach((client) => {

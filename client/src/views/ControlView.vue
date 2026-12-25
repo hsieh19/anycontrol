@@ -1,7 +1,10 @@
 <template>
-  <div class="control-view-container">
-    <!-- Left: Device Tree Panel -->
-    <div class="device-tree-panel industrial-card">
+  <div class="control-view-container" :class="{ 'is-resizing': isResizingTree }">
+    <!-- Left: Device Tree Panel (支持拖拽调节宽度) -->
+    <div
+      class="device-tree-panel industrial-card"
+      :style="{ width: `${treeWidth}px`, minWidth: `${treeWidth}px` }"
+    >
       <div class="panel-header">
         <div class="header-title">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -23,18 +26,36 @@
       <div class="search-box">
         <el-input 
           v-model="filterText" 
-          placeholder="搜索网关 / 设备名称..." 
+          placeholder="搜索分组 / 网关 / 设备名称..." 
           clearable
           size="small"
         />
       </div>
 
       <div class="tree-content">
-        <div 
-          v-for="gw in filteredTree" 
-          :key="gw.id" 
-          class="gateway-group"
+        <div
+          v-for="group in groupedTree"
+          :key="group.groupName"
+          class="tree-group-block"
         >
+          <div
+            v-if="hasAnyNamedGroup"
+            class="tree-group-header"
+            @click="toggleGroup(group.groupName)"
+          >
+            <div class="tree-group-left">
+              <span class="expand-arrow" :class="{ expanded: !collapsedGroups[group.groupName] }">▶</span>
+              <span class="tree-group-name">{{ group.groupName }}</span>
+            </div>
+            <span class="tree-group-count font-mono">{{ group.gateways.length }}</span>
+          </div>
+
+          <div v-show="!hasAnyNamedGroup || !collapsedGroups[group.groupName]">
+            <div 
+              v-for="gw in group.gateways" 
+              :key="gw.id" 
+              class="gateway-group"
+            >
           <!-- Level 1: Gateway Node -->
           <div class="gateway-node" @click="toggleGateway(gw.id)" :title="`网关名称: ${gw.name}\nIP 地址: ${gw.ip}`">
             <div class="node-left">
@@ -90,11 +111,24 @@
             </div>
           </div>
         </div>
+          </div>
+        </div>
 
         <div v-if="filteredTree.length === 0" class="empty-tree">
           未检索到匹配的网关或设备
         </div>
       </div>
+    </div>
+
+    <!-- Draggable Splitter Handle -->
+    <div
+      class="tree-resizer"
+      :class="{ active: isResizingTree }"
+      title="按住左右拖动调整设备拓扑树宽度（双击恢复默认）"
+      @mousedown="startTreeResize"
+      @dblclick="resetTreeWidth"
+    >
+      <span class="resizer-grip"></span>
     </div>
 
     <!-- Right: Point Control Panel -->
@@ -153,14 +187,26 @@
         <!-- Control Points Grid -->
         <div class="points-section">
           <div class="section-title">
-            <span class="accent-bar"></span>
-            <h3>控制点位列表 (关联协议模板: {{ store.selectedTemplate?.name || '未绑定模板' }})</h3>
-            <span class="points-count">{{ points.length }} 个控制点位</span>
+            <div class="section-title-left">
+              <span class="accent-bar"></span>
+              <h3>控制点位列表 (关联协议模板: {{ store.selectedTemplate?.name || '未绑定模板' }})</h3>
+              <span class="points-count">
+                {{ pointSearchText.trim() ? `匹配 ${filteredPoints.length} / ${points.length} 个点位` : `${points.length} 个控制点位` }}
+              </span>
+            </div>
+            <el-input
+              v-if="points.length > 0"
+              v-model="pointSearchText"
+              placeholder="搜索点位名称 / 英文标识..."
+              clearable
+              size="small"
+              class="point-search-input"
+            />
           </div>
 
-          <div v-if="points.length > 0" class="points-grid">
+          <div v-if="filteredPoints.length > 0" class="points-grid">
             <div 
-              v-for="point in points" 
+              v-for="point in filteredPoints" 
               :key="point.id" 
               class="point-card"
               :class="{
@@ -190,84 +236,90 @@
                 <span class="desc-text">{{ point.description }}</span>
               </div>
 
-              <!-- Live Readback Value Status -->
-              <div class="current-value-display">
-                <div class="val-label">当前回读物理状态</div>
-                <div class="val-content">
-                  <template v-if="livePointStatus[point.key]?.success">
-                    <span 
-                      v-if="point.dataType === 'BOOLEAN'"
-                      class="bool-indicator"
-                      :class="livePointStatus[point.key].value ? 'state-on' : 'state-off'"
-                    >
-                      <span class="dot"></span>
-                      {{ livePointStatus[point.key].value ? '运行 / 闭合 (ON)' : '停止 / 断开 (OFF)' }}
-                    </span>
-                    <span v-else class="num-value font-mono">
-                      {{ livePointStatus[point.key].value }} <span class="unit">{{ point.unit }}</span>
-                    </span>
-                  </template>
-                  <template v-else-if="livePointStatus[point.key]?.error">
-                    <span class="val-error font-mono" :title="livePointStatus[point.key].error">
-                      读取异常
-                    </span>
-                  </template>
-                  <template v-else>
-                    <span class="val-placeholder">-- 待同步 --</span>
-                  </template>
-                </div>
-              </div>
-
-              <!-- Control Action Element -->
-              <div class="card-action-area">
-                <!-- Case 1: Boolean Coil Control -->
-                <div v-if="point.dataType === 'BOOLEAN'" class="bool-control-group">
-                  <el-button 
-                    type="success" 
-                    size="default"
-                    :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
-                    :loading="executingKey === point.key && targetActionVal === true"
-                    @click="requestCommand(point, true)"
-                  >
-                    置位 / 启动 (ON)
-                  </el-button>
-                  <el-button 
-                    type="danger" 
-                    size="default"
-                    :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
-                    :loading="executingKey === point.key && targetActionVal === false"
-                    @click="requestCommand(point, false)"
-                  >
-                    复位 / 停止 (OFF)
-                  </el-button>
+              <!-- Single-Row Live Readback + Control Action Bar -->
+              <div class="point-control-bar">
+                <!-- Left: Current Live Readback Value -->
+                <div class="live-status-inline">
+                  <span class="val-label">当前值</span>
+                  <div class="val-content">
+                    <template v-if="point.permission === 'WO'">
+                      <span class="val-placeholder">只写触发</span>
+                    </template>
+                    <template v-else-if="livePointStatus[point.key]?.success">
+                      <span 
+                        v-if="point.dataType === 'BOOLEAN'"
+                        class="bool-indicator"
+                        :class="livePointStatus[point.key].value ? 'state-on' : 'state-off'"
+                      >
+                        <span class="dot"></span>
+                        {{ livePointStatus[point.key].value ? '运行 ON' : '停止 OFF' }}
+                      </span>
+                      <span v-else class="num-value font-mono">
+                        {{ livePointStatus[point.key].value }}<span v-if="point.unit" class="unit">{{ point.unit }}</span>
+                      </span>
+                    </template>
+                    <template v-else-if="livePointStatus[point.key]?.error">
+                      <span class="val-error font-mono" :title="livePointStatus[point.key].error">
+                        读取异常
+                      </span>
+                    </template>
+                    <template v-else>
+                      <span class="val-placeholder">待同步</span>
+                    </template>
+                  </div>
                 </div>
 
-                <!-- Case 2: Numeric Holding Register Control -->
-                <div v-else class="num-control-group">
-                  <div class="input-row">
-                    <el-input-number
-                      v-model="inputValues[point.key]"
-                      :min="getPointMin(point)"
-                      :max="getPointMax(point)"
-                      :step="getPointStep(point)"
-                      :precision="getPointPrecision(point)"
+                <!-- Right: Inline Control Action -->
+                <div class="action-controls-inline">
+                  <!-- Case 1: Boolean Coil Control -->
+                  <div v-if="point.dataType === 'BOOLEAN'" class="bool-control-group">
+                    <el-button 
+                      type="success" 
                       size="default"
                       :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
-                      class="custom-number-input"
-                    />
-                    <span v-if="point.unit" class="unit-addon">{{ point.unit }}</span>
+                      :loading="executingKey === point.key && targetActionVal === true"
+                      @click="requestCommand(point, true)"
+                    >
+                      启动 (ON)
+                    </el-button>
+                    <el-button 
+                      type="danger" 
+                      size="default"
+                      :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
+                      :loading="executingKey === point.key && targetActionVal === false"
+                      @click="requestCommand(point, false)"
+                    >
+                      停止 (OFF)
+                    </el-button>
                   </div>
 
-                  <el-button
-                    type="primary"
-                    size="default"
-                    class="write-btn"
-                    :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
-                    :loading="executingKey === point.key"
-                    @click="requestCommand(point, inputValues[point.key])"
-                  >
-                    写入并校验
-                  </el-button>
+                  <!-- Case 2: Numeric Holding Register Control -->
+                  <div v-else class="num-control-group">
+                    <div class="input-row">
+                      <el-input-number
+                        v-model="inputValues[point.key]"
+                        :min="getPointMin(point)"
+                        :max="getPointMax(point)"
+                        :step="getPointStep(point)"
+                        :precision="getPointPrecision(point)"
+                        size="default"
+                        :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
+                        class="custom-number-input"
+                      />
+                      <span v-if="point.unit" class="unit-addon">{{ point.unit }}</span>
+                    </div>
+
+                    <el-button
+                      type="primary"
+                      size="default"
+                      class="write-btn"
+                      :disabled="!isDeviceAccessible(selectedDev.id) || point.permission === 'RO'"
+                      :loading="executingKey === point.key"
+                      @click="requestCommand(point, inputValues[point.key])"
+                    >
+                      写入并校验
+                    </el-button>
+                  </div>
                 </div>
               </div>
 
@@ -278,6 +330,13 @@
                 <span v-if="point.scale && point.scale !== 1" class="meta-item">倍率: {{ point.scale }}</span>
               </div>
             </div>
+          </div>
+
+          <div v-else-if="points.length > 0 && pointSearchText.trim()" class="empty-points industrial-card">
+            <p>未找到与「{{ pointSearchText.trim() }}」匹配的控制点位</p>
+            <el-button type="primary" plain size="small" @click="pointSearchText = ''">
+              清空搜索条件
+            </el-button>
           </div>
 
           <div v-else class="empty-points industrial-card">
@@ -389,7 +448,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted } from 'vue';
+import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue';
 import { useAppStore } from '../stores/appStore';
 import { ControlPoint } from '../types';
 import * as api from '../api';
@@ -397,8 +456,59 @@ import { ElNotification, ElMessage } from 'element-plus';
 
 const store = useAppStore();
 
+// 设备拓扑树自定义宽度（持久化记忆，支持 240px ~ 560px 拖拽）
+const DEFAULT_TREE_WIDTH = 320;
+const MIN_TREE_WIDTH = 240;
+const MAX_TREE_WIDTH = 560;
+const loadSavedTreeWidth = () => {
+  const saved = Number(localStorage.getItem('anycontrol_tree_width'));
+  if (!Number.isNaN(saved) && saved >= MIN_TREE_WIDTH && saved <= MAX_TREE_WIDTH) {
+    return saved;
+  }
+  return DEFAULT_TREE_WIDTH;
+};
+const treeWidth = ref<number>(loadSavedTreeWidth());
+const isResizingTree = ref(false);
+let resizeStartX = 0;
+let resizeStartWidth = DEFAULT_TREE_WIDTH;
+
+const onTreeResizeMove = (event: MouseEvent) => {
+  if (!isResizingTree.value) return;
+  const delta = event.clientX - resizeStartX;
+  const next = Math.max(MIN_TREE_WIDTH, Math.min(MAX_TREE_WIDTH, resizeStartWidth + delta));
+  treeWidth.value = next;
+};
+
+const stopTreeResize = () => {
+  if (!isResizingTree.value) return;
+  isResizingTree.value = false;
+  localStorage.setItem('anycontrol_tree_width', String(treeWidth.value));
+  window.removeEventListener('mousemove', onTreeResizeMove);
+  window.removeEventListener('mouseup', stopTreeResize);
+};
+
+const startTreeResize = (event: MouseEvent) => {
+  event.preventDefault();
+  isResizingTree.value = true;
+  resizeStartX = event.clientX;
+  resizeStartWidth = treeWidth.value;
+  window.addEventListener('mousemove', onTreeResizeMove);
+  window.addEventListener('mouseup', stopTreeResize);
+};
+
+const resetTreeWidth = () => {
+  treeWidth.value = DEFAULT_TREE_WIDTH;
+  localStorage.setItem('anycontrol_tree_width', String(DEFAULT_TREE_WIDTH));
+};
+
+onUnmounted(() => {
+  stopTreeResize();
+});
+
 const filterText = ref('');
+const pointSearchText = ref('');
 const collapsedGateways = reactive<Record<string, boolean>>({});
+const collapsedGroups = reactive<Record<string, boolean>>({});
 const livePointStatus = ref<Record<string, { success: boolean; value: any; error?: string }>>({});
 const inputValues = reactive<Record<string, number>>({});
 const refreshingPoints = ref(false);
@@ -414,6 +524,15 @@ const pendingCommand = ref<{ point: ControlPoint; value: any } | null>(null);
 
 const selectedDev = computed(() => store.selectedDevice);
 const points = computed(() => store.selectedTemplate?.points || []);
+const filteredPoints = computed(() => {
+  const raw = pointSearchText.value.trim().toLowerCase();
+  if (!raw) return points.value;
+  const tokens = raw.split(/\s+/);
+  return points.value.filter(p => {
+    const searchable = `${p.name || ''} ${p.key || ''}`.toLowerCase();
+    return tokens.every(t => searchable.includes(t));
+  });
+});
 const currentCommPort = computed(() => {
   return selectedDev.value?.gateway.port || 9502;
 });
@@ -425,7 +544,10 @@ const filteredTree = computed(() => {
 
   return store.deviceTree
     .map(gw => {
-      const matchGw = gw.name.toLowerCase().includes(kw) || gw.ip.includes(kw);
+      const matchGw =
+        gw.name.toLowerCase().includes(kw) ||
+        gw.ip.includes(kw) ||
+        (gw.groupName || '未分组').toLowerCase().includes(kw);
       const matchedChildren = gw.children.filter(d => 
         d.name.toLowerCase().includes(kw) || 
         d.slaveId.toString().includes(kw) ||
@@ -442,8 +564,31 @@ const filteredTree = computed(() => {
     .filter(Boolean) as typeof store.deviceTree;
 });
 
+const hasAnyNamedGroup = computed(() =>
+  store.deviceTree.some(gw => Boolean(gw.groupName && gw.groupName.trim()))
+);
+
+const groupedTree = computed(() => {
+  const map = new Map<string, typeof filteredTree.value>();
+  for (const gw of filteredTree.value) {
+    const key = gw.groupName?.trim() || '未分组';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(gw);
+  }
+  const sortedNames = store.sortGroupNames(Array.from(map.keys()));
+  return sortedNames.map((groupName) => ({
+    groupName,
+    gateways: map.get(groupName) || []
+  }));
+});
+
+const toggleGroup = (groupName: string) => {
+  collapsedGroups[groupName] = !collapsedGroups[groupName];
+};
+
 const isDeviceAccessible = (deviceId: string) => {
   if (store.currentUser.role === 'ADMIN') return true;
+  if (store.currentUser.role !== 'OPERATOR') return false;
   if (!store.currentUser.allowedDeviceIds) return false;
   return store.currentUser.allowedDeviceIds.includes(deviceId);
 };
@@ -548,9 +693,10 @@ const getPointPrecision = (point: ControlPoint): number | undefined => {
   if (point.dataType === 'FLOAT32') return undefined;
   const scale = point.scale || 1;
   if (scale >= 1) return 0;
-  const str = scale.toString();
-  const dotIdx = str.indexOf('.');
-  return dotIdx >= 0 ? str.length - dotIdx - 1 : 0;
+  // 兼容科学计数法（如 1e-5）
+  const fixed = scale.toFixed(10).replace(/0+$/, '');
+  const dotIdx = fixed.indexOf('.');
+  return dotIdx >= 0 ? fixed.length - dotIdx - 1 : 0;
 };
 
 const getPointStep = (point: ControlPoint): number => {
@@ -660,6 +806,7 @@ const executeConfirmedCommand = async () => {
 };
 
 watch(() => store.selectedDeviceId, () => {
+  pointSearchText.value = '';
   initPointInputValues();
   refreshCurrentPoints();
 });
@@ -675,18 +822,47 @@ onMounted(() => {
 <style scoped>
 .control-view-container {
   display: flex;
-  gap: 20px;
-  height: calc(100vh - 110px);
+  gap: 0;
+  height: calc(100vh - 96px);
+}
+
+.control-view-container.is-resizing {
+  user-select: none;
+  cursor: col-resize;
 }
 
 /* Left: Device Tree */
 .device-tree-panel {
-  width: 320px;
-  min-width: 300px;
   display: flex;
   flex-direction: column;
   padding: 16px;
   overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tree-resizer {
+  width: 14px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  position: relative;
+}
+
+.resizer-grip {
+  width: 3px;
+  height: 44px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.25);
+  transition: all 0.15s ease;
+}
+
+.tree-resizer:hover .resizer-grip,
+.tree-resizer.active .resizer-grip {
+  background: var(--accent-cyan);
+  height: 72px;
+  box-shadow: 0 0 8px rgba(6, 182, 212, 0.55);
 }
 
 .panel-header {
@@ -726,6 +902,51 @@ onMounted(() => {
   padding-right: 4px;
 }
 
+.tree-group-block {
+  margin-bottom: 10px;
+}
+
+.tree-group-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 5px;
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(6, 182, 212, 0.2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tree-group-header:hover {
+  background: rgba(6, 182, 212, 0.14);
+}
+
+.tree-group-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tree-group-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #38bdf8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-group-count {
+  font-size: 11px;
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.6);
+  padding: 0 5px;
+  border-radius: 3px;
+}
+
 .gateway-group {
   margin-bottom: 12px;
   border-radius: var(--radius-sm);
@@ -754,6 +975,8 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   overflow: hidden;
+  min-width: 0;
+  flex: 1;
 }
 
 .expand-arrow {
@@ -761,6 +984,7 @@ onMounted(() => {
   color: var(--text-muted);
   transition: transform 0.2s ease;
   display: inline-block;
+  flex-shrink: 0;
 }
 
 .expand-arrow.expanded {
@@ -774,12 +998,15 @@ onMounted(() => {
   padding: 1px 5px;
   border-radius: 3px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gw-name {
   font-size: 13px;
   font-weight: 500;
   color: #e2e8f0;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -789,6 +1016,8 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  margin-left: 6px;
 }
 
 .status-dot {
@@ -880,12 +1109,18 @@ onMounted(() => {
   font-family: 'JetBrains Mono', monospace;
   padding: 1px 4px;
   border-radius: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .dev-name {
   font-size: 13px;
   font-weight: 500;
   color: #f1f5f9;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dev-meta-row {
@@ -1080,9 +1315,21 @@ onMounted(() => {
 
 .section-title {
   display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.section-title-left {
+  display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
+}
+
+.point-search-input {
+  width: 240px;
 }
 
 .accent-bar {
@@ -1105,18 +1352,18 @@ onMounted(() => {
 
 .points-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 14px;
 }
 
 .point-card {
   background: #162032;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  padding: 16px;
+  padding: 13px 15px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   transition: all 0.2s ease;
 }
 
@@ -1133,42 +1380,53 @@ onMounted(() => {
 .card-top {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
+  gap: 10px;
 }
 
 .point-name-box {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .point-name {
   font-size: 15px;
   font-weight: 600;
   color: #f8fafc;
+  line-height: 1.3;
 }
 
 .point-key {
   font-size: 11px;
-  color: var(--text-muted);
+  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  padding: 1px 6px;
+  border-radius: 4px;
+  line-height: 1.4;
 }
 
 .point-tags {
   display: flex;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .point-description-bar {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   background: rgba(6, 182, 212, 0.08);
   border: 1px solid rgba(6, 182, 212, 0.22);
   border-left: 3px solid var(--accent-cyan);
   border-radius: 5px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: #bae6fd;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1177,7 +1435,7 @@ onMounted(() => {
 .point-description-bar .desc-icon {
   flex-shrink: 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .desc-highlight {
@@ -1186,29 +1444,47 @@ onMounted(() => {
   word-break: break-word;
 }
 
-.current-value-display {
+/* 合并后的单行：左侧实时回读状态 + 右侧写入控制 */
+.point-control-bar {
   background: #0f172a;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(56, 189, 248, 0.16);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.live-status-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 110px;
 }
 
 .val-label {
   font-size: 12px;
-  color: var(--text-muted);
+  font-weight: 500;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.val-content {
+  display: flex;
+  align-items: center;
 }
 
 .bool-indicator {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 5px;
+  font-size: 12px;
   font-weight: 600;
   padding: 3px 8px;
   border-radius: 4px;
+  white-space: nowrap;
 }
 
 .bool-indicator.state-on {
@@ -1217,8 +1493,8 @@ onMounted(() => {
 }
 
 .bool-indicator.state-off {
-  background: rgba(100, 116, 139, 0.2);
-  color: #94a3b8;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
 }
 
 .bool-indicator .dot {
@@ -1232,45 +1508,58 @@ onMounted(() => {
   font-size: 18px;
   font-weight: 700;
   color: #38bdf8;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .unit {
   font-size: 12px;
-  color: var(--text-muted);
-  margin-left: 4px;
+  font-weight: 500;
+  color: #cbd5e1;
+  margin-left: 3px;
 }
 
 .val-placeholder {
   font-size: 12px;
-  color: var(--text-muted);
+  color: #94a3b8;
+  white-space: nowrap;
 }
 
 .val-error {
   font-size: 12px;
-  color: var(--accent-rose);
+  font-weight: 500;
+  color: #fb7185;
+  white-space: nowrap;
 }
 
-.card-action-area {
-  padding-top: 4px;
+.action-controls-inline {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 220px;
 }
 
 .bool-control-group {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .num-control-group {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
+  justify-content: flex-end;
+  width: 100%;
 }
 
 .input-row {
-  flex: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex: 1;
+  max-width: 170px;
 }
 
 .custom-number-input {
@@ -1278,10 +1567,10 @@ onMounted(() => {
 }
 
 .unit-addon {
-  font-size: 13px;
-  color: var(--text-secondary);
+  font-size: 12px;
+  color: #cbd5e1;
   font-weight: 500;
-  min-width: 24px;
+  white-space: nowrap;
 }
 
 .write-btn {
@@ -1292,8 +1581,8 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   font-size: 11px;
-  color: var(--text-muted);
-  padding-top: 6px;
+  color: #94a3b8;
+  padding-top: 4px;
   border-top: 1px dashed rgba(255, 255, 255, 0.08);
 }
 

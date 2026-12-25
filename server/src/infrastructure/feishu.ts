@@ -1,4 +1,5 @@
 import https from 'https';
+import { db } from './db';
 
 export interface FeishuUserInfo {
   open_id: string;
@@ -18,20 +19,25 @@ export class FeishuService {
   private appSecret: string;
 
   constructor() {
-    this.appId = process.env.FEISHU_APP_ID || '';
-    this.appSecret = process.env.FEISHU_APP_SECRET || '';
+    this.appId = db.getSetting('feishu_app_id') || process.env.FEISHU_APP_ID || '';
+    this.appSecret = db.getSetting('feishu_app_secret') || process.env.FEISHU_APP_SECRET || '';
   }
 
   public setConfig(appId: string, appSecret: string) {
     this.appId = appId;
-    this.appSecret = appSecret;
+    db.setSetting('feishu_app_id', appId);
+    if (appSecret) {
+      this.appSecret = appSecret;
+      db.setSetting('feishu_app_secret', appSecret);
+    }
   }
 
   public getConfig() {
+    const resolvedAppId = this.appId || db.getSetting('feishu_app_id') || process.env.FEISHU_APP_ID || '';
     return {
-      appId: this.appId || process.env.FEISHU_APP_ID || '',
+      appId: resolvedAppId,
       redirectUri: process.env.FEISHU_REDIRECT_URI || '',
-      isConfigured: !!(this.appId || process.env.FEISHU_APP_ID)
+      isConfigured: !!resolvedAppId
     };
   }
 

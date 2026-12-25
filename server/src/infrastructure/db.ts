@@ -1,4 +1,4 @@
-﻿import fs from "fs";
+import fs from "fs";
 import path from "path";
 import Database from "better-sqlite3";
 import {
@@ -74,6 +74,7 @@ class SQLiteDatabaseService {
       CREATE TABLE IF NOT EXISTS gateways (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        groupName TEXT,
         ip TEXT NOT NULL,
         managementPort INTEGER NOT NULL DEFAULT 80,
         port INTEGER DEFAULT 9502,
@@ -171,7 +172,19 @@ class SQLiteDatabaseService {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_operator ON audit_logs(operator);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_device ON audit_logs(deviceId);
+
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      );
     `);
+
+    // 平滑列迁移：兼容既有 SQLite 数据库自动补齐 gateways.groupName
+    const gwCols = this.db.prepare("PRAGMA table_info(gateways)").all() as Array<{ name: string }>;
+    if (!gwCols.some((c) => c.name === "groupName")) {
+      this.db.exec("ALTER TABLE gateways ADD COLUMN groupName TEXT");
+    }
   }
 
   /**
@@ -229,16 +242,17 @@ class SQLiteDatabaseService {
 
     const stmt = this.db.prepare(`
       INSERT INTO gateways (
-        id, name, ip, managementPort, port, baud, dataBits, parity, stopBits,
+        id, name, groupName, ip, managementPort, port, baud, dataBits, parity, stopBits,
         heartbeatInterval, latencyMs, wifiRssi, ramUsage, chipTemp, timeout,
         status, lastSyncTime, firmwareVersion, description, createdAt, updatedAt
       ) VALUES (
-        @id, @name, @ip, @managementPort, @port, @baud, @dataBits, @parity, @stopBits,
+        @id, @name, @groupName, @ip, @managementPort, @port, @baud, @dataBits, @parity, @stopBits,
         @heartbeatInterval, @latencyMs, @wifiRssi, @ramUsage, @chipTemp, @timeout,
         @status, @lastSyncTime, @firmwareVersion, @description, @createdAt, @updatedAt
       )
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
+        groupName = excluded.groupName,
         ip = excluded.ip,
         managementPort = excluded.managementPort,
         port = excluded.port,
@@ -262,6 +276,7 @@ class SQLiteDatabaseService {
     stmt.run({
       id: updated.id,
       name: updated.name,
+      groupName: updated.groupName?.trim() || "",
       ip: updated.ip,
       managementPort: updated.managementPort || 80,
       port: updated.port || 9502,
@@ -299,6 +314,7 @@ class SQLiteDatabaseService {
     return {
       id: row.id,
       name: row.name,
+      groupName: row.groupName || undefined,
       ip: row.ip,
       managementPort: row.managementPort,
       port: row.port,
@@ -702,6 +718,25 @@ class SQLiteDatabaseService {
   }
 
   // =======================
+  // 6.5 System Settings (KV 持久化)
+  // =======================
+  getSetting(key: string): string | undefined {
+    const row = this.db.prepare("SELECT value FROM system_settings WHERE key = ?").get(key) as any;
+    return row ? row.value : undefined;
+  }
+
+  setSetting(key: string, value: string): void {
+    const now = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO system_settings (key, value, updatedAt)
+      VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        updatedAt = excluded.updatedAt
+    `).run(key, value, now);
+  }
+
+  // =======================
   // 7. 系统全量配置备份与恢复
   // =======================
   exportBackup(): { version: string; system: string; exportedAt: string; data: any } {
@@ -768,7 +803,19 @@ class SQLiteDatabaseService {
       for (const u of importedUsers) {
         this.saveUser(u);
       }
+      const existingLogKeys = mode === "MERGE"
+        ? new Set(
+            (this.db.prepare("SELECT timestamp, deviceId, pointKey, operator FROM audit_logs").all() as any[])
+              .map((r) => `${r.timestamp}|${r.deviceId}|${r.pointKey}|${r.operator}`)
+          )
+        : null;
+
       for (const log of importedLogs) {
+        if (existingLogKeys) {
+          const dedupeKey = `${log.timestamp}|${log.deviceId}|${log.pointKey}|${log.operator}`;
+          if (existingLogKeys.has(dedupeKey)) continue;
+          existingLogKeys.add(dedupeKey);
+        }
         this.addAuditLog(log);
       }
 

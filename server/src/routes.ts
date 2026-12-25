@@ -258,6 +258,28 @@ apiRouter.get("/device-tree", authenticate, (req: Request, res: Response) => {
   res.json({ success: true, data: deviceService.getDeviceTree() });
 });
 
+apiRouter.get("/gateway-groups/order", authenticate, (req: Request, res: Response) => {
+  let order: string[] = [];
+  try {
+    const raw = db.getSetting("gateway_group_order");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) order = parsed.filter((x) => typeof x === "string");
+    }
+  } catch (_) {}
+  res.json({ success: true, data: order });
+});
+
+apiRouter.post("/gateway-groups/order", authenticate, requireRole("ADMIN", "OPERATOR"), (req: Request, res: Response) => {
+  const { order } = req.body;
+  if (!Array.isArray(order) || !order.every((item) => typeof item === "string")) {
+    return res.status(400).json({ success: false, message: "order 必须为字符串数组" });
+  }
+  const cleaned = Array.from(new Set(order.map((s) => s.trim()).filter(Boolean)));
+  db.setSetting("gateway_group_order", JSON.stringify(cleaned));
+  return res.json({ success: true, data: cleaned });
+});
+
 // =======================
 // 3. 协议管理 (需要认证)
 // =======================
@@ -298,6 +320,16 @@ apiRouter.get("/users", authenticate, (req: Request, res: Response) => {
 
 apiRouter.post("/users", authenticate, requireRole("ADMIN"), (req: Request, res: Response) => {
   const targetId = req.body.id;
+  const username = typeof req.body.username === "string" ? req.body.username.trim() : "";
+  if (!username) {
+    return res.status(400).json({ success: false, message: "登录用户名不能为空" });
+  }
+
+  const sameUsernameUser = db.getUserByUsername(username);
+  if (sameUsernameUser && sameUsernameUser.id !== targetId) {
+    return res.status(400).json({ success: false, message: `用户名 [${username}] 已存在，请更换其他用户名` });
+  }
+
   if (targetId) {
     const existing = db.getUserById(targetId);
     // 如果修改前是启用状态的管理员，而修改后不是 ADMIN 或被禁用
@@ -312,8 +344,12 @@ apiRouter.post("/users", authenticate, requireRole("ADMIN"), (req: Request, res:
     }
   }
 
-  const user = userService.saveUser(req.body);
-  res.json({ success: true, data: user });
+  try {
+    const user = userService.saveUser({ ...req.body, username });
+    return res.json({ success: true, data: user });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err.message || "保存用户失败" });
+  }
 });
 
 apiRouter.delete("/users/:id", authenticate, requireRole("ADMIN"), (req: AuthRequest, res: Response) => {

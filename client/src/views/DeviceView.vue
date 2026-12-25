@@ -1,12 +1,71 @@
 <template>
   <div class="device-view-container">
-    <!-- Gateways Single-Row List (单排网关及下挂受控设备) -->
-    <div class="gateway-rows-container">
-      <div 
-        v-for="gw in gateways" 
-        :key="gw.id" 
-        class="gateway-row-card industrial-card"
+    <!-- Left-Right Split Layout: Left Group Sidebar + Resizer + Right Gateway List -->
+    <div class="device-split-layout" :class="{ 'is-resizing': isResizingGroup }">
+      <!-- Left: Gateway Groups Panel (支持拖拽调节宽度) -->
+      <div
+        class="group-sidebar-panel industrial-card"
+        :style="{ width: `${groupPanelWidth}px`, minWidth: `${groupPanelWidth}px` }"
       >
+        <div class="group-panel-head">
+          <span class="font-semibold">网关分组</span>
+          <span class="text-muted text-xs">{{ groupNavItems.length - 1 }} 个分组</span>
+        </div>
+
+        <div class="group-nav-list">
+          <div
+            v-for="item in groupNavItems"
+            :key="item.key"
+            class="group-nav-item"
+            :class="{
+              active: selectedGroupKey === item.key,
+              'is-draggable': item.draggable,
+              'is-dragging': draggingGroupKey === item.key,
+              'drag-over-before': dragOverGroupKey === item.key && dragOverPosition === 'before',
+              'drag-over-after': dragOverGroupKey === item.key && dragOverPosition === 'after'
+            }"
+            :draggable="item.draggable"
+            @click="selectedGroupKey = item.key"
+            @dragstart="onGroupDragStart($event, item.key, item.draggable)"
+            @dragover="onGroupDragOver($event, item.key, item.draggable)"
+            @dragleave="onGroupDragLeave(item.key)"
+            @drop="onGroupDrop($event, item.key, item.draggable)"
+            @dragend="onGroupDragEnd"
+          >
+            <div class="group-nav-top">
+              <div class="group-name-wrap">
+                <span v-if="item.draggable" class="drag-handle" title="按住上下拖动排序">⋮⋮</span>
+                <span class="group-nav-name" :title="item.label">{{ item.label }}</span>
+              </div>
+              <span class="group-nav-count font-mono">{{ item.total }}</span>
+            </div>
+            <div class="group-nav-meta font-mono">
+              <span class="meta-online" :class="{ 'is-zero': item.online === 0 }">● {{ item.online }} 在线</span>
+              <span class="meta-slaves">{{ item.slaves }} 台从站</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Draggable Splitter Handle -->
+      <div
+        class="group-resizer"
+        :class="{ active: isResizingGroup }"
+        title="按住左右拖动调整网关分组栏宽度（双击恢复默认）"
+        @mousedown="startGroupResize"
+        @dblclick="resetGroupPanelWidth"
+      >
+        <span class="resizer-grip"></span>
+      </div>
+
+      <!-- Right: Gateways Single-Row List (原网关及下挂受控设备视图) -->
+      <div class="gateway-content-panel">
+        <div class="gateway-rows-container">
+          <div 
+            v-for="gw in displayedGateways" 
+            :key="gw.id" 
+            class="gateway-row-card industrial-card"
+          >
         <!-- Gateway Header Row (网关主体信息与操作) -->
         <div class="gw-main-row" @click="toggleCollapse(gw.id)">
           <!-- Left: Expand icon, Name, Status, IP, Port, Count -->
@@ -23,7 +82,7 @@
                 IP: {{ gw.ip }}:{{ gw.port || 9502 }}
               </span>
               <span class="meta-tag-count">
-                {{ getDevicesForGw(gw.id).length }} 台受控从站
+                {{ gw.children.length }} 台受控从站
               </span>
               <!-- 遥测实时指标组 (在线高亮展示，离线置灰显示 --) -->
               <span class="meta-tag font-mono" :class="gw.status === 'ONLINE' ? 'text-emerald' : 'text-muted is-offline'">
@@ -45,10 +104,11 @@
           </div>
 
           <!-- Right: Gateway Operations Group (阻止冒泡防止点击按钮时触发折叠) -->
-          <div class="gw-right-actions" @click.stop>
+          <div v-if="store.canOperate" class="gw-right-actions" @click.stop>
             <el-button 
               size="small" 
               type="success" 
+              plain
               @click="openDeviceDialog(undefined, gw.id)"
               title="为此网关添加新的受控从站设备"
             >
@@ -56,7 +116,7 @@
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
               </svg>
-              + 注册受控设备
+              注册受控设备
             </el-button>
 
             <el-button 
@@ -67,14 +127,29 @@
               @click="promptPushConfig(gw)"
               title="核对并下发通信串口参数至硬件网关"
             >
-              ⬆️ 下发配置
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              下发配置
             </el-button>
 
-            <el-button size="small" type="primary" link @click="openGatewayDialog(gw)">
+            <el-button size="small" type="primary" plain @click="openGatewayDialog(gw)">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+              </svg>
               编辑网关
             </el-button>
 
-            <el-button size="small" type="danger" link @click="handleDeleteGateway(gw)">
+            <el-button size="small" type="danger" plain @click="handleDeleteGateway(gw)">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                <path d="M10 11v6"></path>
+                <path d="M14 11v6"></path>
+              </svg>
               删除网关
             </el-button>
           </div>
@@ -82,9 +157,9 @@
 
         <!-- Subordinate Controlled Devices Table (下挂受控设备区域，支持折叠) -->
         <div v-show="!collapsedMap[gw.id]" class="subordinate-devices-wrapper">
-          <div v-if="getDevicesForGw(gw.id).length > 0" class="subordinate-table">
+          <div v-if="gw.children.length > 0" class="subordinate-table">
             <el-table 
-              :data="getDevicesForGw(gw.id)" 
+              :data="gw.children" 
               stripe 
               size="small"
               style="width: 100%"
@@ -139,7 +214,7 @@
                 </template>
               </el-table-column>
 
-              <el-table-column label="从站操作" width="140" fixed="right">
+              <el-table-column v-if="store.canOperate" label="从站操作" width="140" fixed="right">
                 <template #default="{ row }">
                   <el-button size="small" type="primary" link @click="openDeviceDialog(row)">编辑</el-button>
                   <el-button size="small" type="danger" link @click="handleDeleteDevice(row)">删除</el-button>
@@ -151,6 +226,7 @@
           <div v-else class="empty-sub-devices">
             <span class="text-muted text-xs">当前网关下暂无受控设备</span>
             <el-button 
+              v-if="store.canOperate"
               size="small" 
               type="success" 
               link 
@@ -162,14 +238,27 @@
         </div>
       </div>
 
-      <div v-if="gateways.length === 0" class="empty-gateway-card industrial-card">
-        <svg class="placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
-          <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
-          <line x1="6" y1="6" x2="6.01" y2="6"></line>
-          <line x1="6" y1="18" x2="6.01" y2="18"></line>
-        </svg>
-        <p>当前系统暂无注册网关，请点击右上角「+ 注册新网关」开始配置</p>
+          <div v-if="gateways.length > 0 && displayedGateways.length === 0" class="empty-gateway-card industrial-card">
+            <p v-if="store.deviceSearchText.trim()">未找到与「{{ store.deviceSearchText.trim() }}」匹配的网关或从站设备</p>
+            <p v-else>当前分组下暂无网关设备</p>
+            <el-button v-if="store.deviceSearchText.trim()" type="primary" plain size="small" @click="store.deviceSearchText = ''">
+              清空搜索条件
+            </el-button>
+            <el-button v-else-if="selectedGroupKey !== '__ALL__'" type="primary" plain size="small" @click="selectedGroupKey = '__ALL__'">
+              查看全部网关
+            </el-button>
+          </div>
+
+          <div v-if="gateways.length === 0" class="empty-gateway-card industrial-card">
+            <svg class="placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
+              <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
+              <line x1="6" y1="6" x2="6.01" y2="6"></line>
+              <line x1="6" y1="18" x2="6.01" y2="18"></line>
+            </svg>
+            <p>当前系统暂无注册网关，请点击右上角「+ 注册新网关」开始配置</p>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -179,18 +268,42 @@
       :title="editingGw.id ? '编辑网关配置' : '注册新 Modbus 网关'"
       width="520px"
     >
-      <el-form label-width="120px">
+      <el-form label-width="130px">
         <el-form-item label="网关名称" required>
           <el-input v-model="editingGw.name" placeholder="例如: 1号车间智能网关" />
+        </el-form-item>
+
+        <el-form-item label="所属分组">
+          <el-select
+            v-model="editingGw.groupName"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            placeholder="输入新分组名或选择已有分组（留空为未分组）"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="gName in existingGroupNames"
+              :key="gName"
+              :label="gName"
+              :value="gName"
+            />
+          </el-select>
         </el-form-item>
 
         <el-form-item label="网关 IP 地址" required>
           <el-input v-model="editingGw.ip" placeholder="例如: 172.17.213.205" />
         </el-form-item>
 
-        <el-form-item label="Modbus 端口" required>
+        <el-form-item label="Modbus TCP 端口" required>
           <el-input-number v-model="editingGw.port" :min="1" :max="65535" style="width: 100%" placeholder="默认 9502" />
-          <span class="input-tip">上位机 Modbus 业务通信与指令下发端口 (对应固件 WiFi TCP 端口，默认 9502)</span>
+          <span class="input-tip">上位机 Modbus 业务通信与指令下发端口 (默认 9502)</span>
+        </el-form-item>
+
+        <el-form-item label="管理端口" required>
+          <el-input-number v-model="editingGw.managementPort" :min="1" :max="65535" style="width: 100%" placeholder="默认 80" />
+          <span class="input-tip">网关 HTTP 心跳、遥测与参数同步管理端口 (默认 80)</span>
         </el-form-item>
 
         <el-form-item label="RS485 波特率">
@@ -511,7 +624,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useAppStore } from '../stores/appStore';
 import { Gateway, ControlledDevice } from '../types';
 import * as api from '../api';
@@ -519,29 +632,234 @@ import { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 
 const store = useAppStore();
 
+// 网关分组面板自定义宽度（持久化记忆，支持 180px ~ 460px 拖拽）
+const DEFAULT_GROUP_WIDTH = 230;
+const MIN_GROUP_WIDTH = 180;
+const MAX_GROUP_WIDTH = 460;
+const loadSavedGroupWidth = () => {
+  const saved = Number(localStorage.getItem('anycontrol_group_sidebar_width'));
+  if (!Number.isNaN(saved) && saved >= MIN_GROUP_WIDTH && saved <= MAX_GROUP_WIDTH) {
+    return saved;
+  }
+  return DEFAULT_GROUP_WIDTH;
+};
+const groupPanelWidth = ref<number>(loadSavedGroupWidth());
+const isResizingGroup = ref(false);
+let resizeStartX = 0;
+let resizeStartWidth = DEFAULT_GROUP_WIDTH;
+
+const onGroupResizeMove = (event: MouseEvent) => {
+  if (!isResizingGroup.value) return;
+  const delta = event.clientX - resizeStartX;
+  groupPanelWidth.value = Math.max(MIN_GROUP_WIDTH, Math.min(MAX_GROUP_WIDTH, resizeStartWidth + delta));
+};
+
+const stopGroupResize = () => {
+  if (!isResizingGroup.value) return;
+  isResizingGroup.value = false;
+  localStorage.setItem('anycontrol_group_sidebar_width', String(groupPanelWidth.value));
+  window.removeEventListener('mousemove', onGroupResizeMove);
+  window.removeEventListener('mouseup', stopGroupResize);
+};
+
+const startGroupResize = (event: MouseEvent) => {
+  event.preventDefault();
+  isResizingGroup.value = true;
+  resizeStartX = event.clientX;
+  resizeStartWidth = groupPanelWidth.value;
+  window.addEventListener('mousemove', onGroupResizeMove);
+  window.addEventListener('mouseup', stopGroupResize);
+};
+
+const resetGroupPanelWidth = () => {
+  groupPanelWidth.value = DEFAULT_GROUP_WIDTH;
+  localStorage.setItem('anycontrol_group_sidebar_width', String(DEFAULT_GROUP_WIDTH));
+};
+
+onUnmounted(() => {
+  stopGroupResize();
+});
+
 // 监听顶栏 "+ 注册新网关" 触发事件
 watch(() => store.openAddGatewayEvent, () => {
   openGatewayDialog();
 });
 
-const gateways = ref<Gateway[]>([]);
-const devices = ref<ControlledDevice[]>([]);
-const controlTemplates = ref(store.controlTemplates);
+// 单一数据源：直接从 store.deviceTree 派生，确保后端 WebSocket 推送的网关/从站实时状态即时生效
+const gateways = computed(() => store.deviceTree);
+const controlTemplates = computed(() => store.controlTemplates);
+
+// 支持按分组名、网关名称、网关 IP、从站名称模糊搜索（支持空格分词组合查询）
+const filteredGateways = computed(() => {
+  const raw = store.deviceSearchText.trim().toLowerCase();
+  if (!raw) return gateways.value;
+  const tokens = raw.split(/\s+/);
+
+  return gateways.value
+    .map((gw) => {
+      const gwSearchable = `${gw.groupName || '未分组'} ${gw.name || ''} ${gw.ip || ''}`.toLowerCase();
+      const gwMatched = tokens.every((t) => gwSearchable.includes(t));
+      if (gwMatched) {
+        return gw;
+      }
+      const matchedChildren = gw.children.filter((dev) => {
+        const combined = `${gwSearchable} ${dev.name || ''}`.toLowerCase();
+        return tokens.every((t) => combined.includes(t));
+      });
+      if (matchedChildren.length > 0) {
+        return {
+          ...gw,
+          children: matchedChildren
+        };
+      }
+      return null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+});
+
+const selectedGroupKey = ref<string>('__ALL__');
+
+const existingGroupNames = computed(() => {
+  const set = new Set<string>();
+  for (const gw of gateways.value) {
+    if (gw.groupName && gw.groupName.trim()) {
+      set.add(gw.groupName.trim());
+    }
+  }
+  return store.sortGroupNames(Array.from(set));
+});
+
+// 左侧分组导航列表（基于搜索过滤后的网关实时统计，按持久化分组顺序排列）
+const groupNavItems = computed(() => {
+  const list = filteredGateways.value;
+  const map = new Map<string, typeof list>();
+  for (const gw of list) {
+    const key = gw.groupName?.trim() || '未分组';
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(gw);
+  }
+
+  const allItem = {
+    key: '__ALL__',
+    label: '全部网关',
+    draggable: false,
+    total: list.length,
+    online: list.filter((g) => g.status === 'ONLINE').length,
+    slaves: list.reduce((sum, g) => sum + g.children.length, 0)
+  };
+
+  const sortedNames = store.sortGroupNames(Array.from(map.keys()));
+  const groupItems = sortedNames.map((groupName) => {
+    const gws = map.get(groupName) || [];
+    return {
+      key: groupName,
+      label: groupName,
+      draggable: store.canOperate && groupName !== '未分组' && !store.deviceSearchText.trim(),
+      total: gws.length,
+      online: gws.filter((g) => g.status === 'ONLINE').length,
+      slaves: gws.reduce((sum, g) => sum + g.children.length, 0)
+    };
+  });
+
+  return [allItem, ...groupItems];
+});
+
+// 分组拖拽排序状态
+const draggingGroupKey = ref<string | null>(null);
+const dragOverGroupKey = ref<string | null>(null);
+const dragOverPosition = ref<'before' | 'after' | null>(null);
+
+const onGroupDragStart = (event: DragEvent, key: string, draggable: boolean) => {
+  if (!draggable) return;
+  draggingGroupKey.value = key;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', key);
+  }
+};
+
+const onGroupDragOver = (event: DragEvent, targetKey: string, draggable: boolean) => {
+  if (!draggable || !draggingGroupKey.value || draggingGroupKey.value === targetKey) return;
+  event.preventDefault();
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move';
+  }
+  const el = event.currentTarget as HTMLElement | null;
+  if (el) {
+    const rect = el.getBoundingClientRect();
+    dragOverPosition.value = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+  }
+  dragOverGroupKey.value = targetKey;
+};
+
+const onGroupDragLeave = (targetKey: string) => {
+  if (dragOverGroupKey.value === targetKey) {
+    dragOverGroupKey.value = null;
+    dragOverPosition.value = null;
+  }
+};
+
+const onGroupDrop = async (event: DragEvent, targetKey: string, draggable: boolean) => {
+  event.preventDefault();
+  const sourceKey = draggingGroupKey.value;
+  const pos = dragOverPosition.value || 'after';
+  onGroupDragEnd();
+
+  if (!draggable || !sourceKey || sourceKey === targetKey) return;
+
+  const currentOrder = [...existingGroupNames.value];
+  const fromIdx = currentOrder.indexOf(sourceKey);
+  if (fromIdx < 0) return;
+
+  currentOrder.splice(fromIdx, 1);
+  let toIdx = currentOrder.indexOf(targetKey);
+  if (toIdx < 0) return;
+  if (pos === 'after') toIdx += 1;
+  currentOrder.splice(toIdx, 0, sourceKey);
+
+  try {
+    await store.updateGatewayGroupOrder(currentOrder);
+  } catch (e: any) {
+    ElMessage.error('保存分组排序失败: ' + (e.response?.data?.message || e.message));
+  }
+};
+
+const onGroupDragEnd = () => {
+  draggingGroupKey.value = null;
+  dragOverGroupKey.value = null;
+  dragOverPosition.value = null;
+};
+
+// 右侧当前展示的网关列表
+const displayedGateways = computed(() => {
+  if (selectedGroupKey.value === '__ALL__') {
+    return filteredGateways.value;
+  }
+  return filteredGateways.value.filter(
+    (gw) => (gw.groupName?.trim() || '未分组') === selectedGroupKey.value
+  );
+});
+
+// 若当前选中的分组因删除/改名已不存在，自动回退到“全部网关”
+watch(groupNavItems, (items) => {
+  if (!items.some((item) => item.key === selectedGroupKey.value)) {
+    selectedGroupKey.value = '__ALL__';
+  }
+});
 
 // 折叠映射表 (默认全部展开)
 const collapsedMap = reactive<Record<string, boolean>>({});
 
-const testingGwId = ref<string | null>(null);
 const pushingGwId = ref<string | null>(null);
-const pullingGwId = ref<string | null>(null);
 
 // Dialogs
 const gwDialogVisible = ref(false);
 const savingGw = ref(false);
 const editingGw = reactive<Partial<Gateway>>({
   name: '',
+  groupName: '',
   ip: '127.0.0.1',
-  managementPort: 8080,
+  managementPort: 80,
   description: ''
 });
 
@@ -557,14 +875,7 @@ const editingDev = reactive<Partial<ControlledDevice>>({
 
 const loadData = async () => {
   try {
-    const [gws, devs, tpls] = await Promise.all([
-      api.getGateways(),
-      api.getDevices(),
-      api.getControlTemplates()
-    ]);
-    gateways.value = gws;
-    devices.value = devs;
-    controlTemplates.value = tpls;
+    await store.refreshAll();
   } catch (e: any) {
     ElMessage.error('加载设备数据失败: ' + e.message);
   }
@@ -575,7 +886,8 @@ const toggleCollapse = (gwId: string) => {
 };
 
 const getDevicesForGw = (gwId: string) => {
-  return devices.value.filter(d => d.gatewayId === gwId);
+  const gw = store.deviceTree.find(g => g.id === gwId);
+  return gw ? gw.children : [];
 };
 
 const getTemplateName = (tplId: string) => {
@@ -587,74 +899,6 @@ const formatTime = (ts: string) => {
   if (!ts) return '-';
   const d = new Date(ts);
   return d.toLocaleString('zh-CN', { hour12: false });
-};
-
-// 后台静默心跳探测 (自动更新状态徽章)
-const silentHeartbeatCheck = async (gw: Gateway) => {
-  try {
-    const res = await api.testGatewayConnection(gw.id);
-    if (res.online) {
-      gw.status = 'ONLINE';
-      if (res.telemetry) {
-        gw.latencyMs = res.telemetry.latencyMs;
-        gw.wifiRssi = res.telemetry.wifiRssi;
-        gw.ramUsage = res.telemetry.ramUsage;
-        gw.chipTemp = res.telemetry.chipTemp;
-      } else {
-        gw.latencyMs = res.latencyMs;
-      }
-    } else {
-      gw.status = 'OFFLINE';
-      gw.latencyMs = undefined;
-    }
-  } catch {
-    gw.status = 'OFFLINE';
-    gw.latencyMs = undefined;
-  }
-};
-
-let heartbeatTimer: any = null;
-const heartbeatCycleCount = ref(0);
-
-const silentProbeSlavesForGw = async (gwId: string) => {
-  try {
-    const res = await api.probeGatewaySlaves(gwId);
-    if (res && res.results) {
-      res.results.forEach(r => {
-        const target = devices.value.find(d => d.id === r.deviceId);
-        if (target) target.status = r.status;
-      });
-      await store.refreshAll();
-    }
-  } catch (e) {
-    console.warn(`[Auto Probe] 自动从站探活跳过:`, e);
-  }
-};
-
-const startHeartbeatPolling = () => {
-  stopHeartbeatPolling();
-  heartbeatTimer = setInterval(async () => {
-    heartbeatCycleCount.value++;
-    // 每 5 个心跳周期自动后台探测一次受控从站
-    const shouldProbeSlaves = heartbeatCycleCount.value % 5 === 0;
-
-    // 并行执行各网关心跳，避免串行 await 导致竞态（单网关超时不阻塞其他网关）
-    await Promise.allSettled(
-      gateways.value.map(async (gw) => {
-        await silentHeartbeatCheck(gw);
-        if (gw.status === 'ONLINE' && shouldProbeSlaves) {
-          silentProbeSlavesForGw(gw.id);
-        }
-      })
-    );
-  }, 15000); // 每 15 秒为一个心跳周期 (5个周期 = 75秒自动轮询一次从站总线)
-};
-
-const stopHeartbeatPolling = () => {
-  if (heartbeatTimer) {
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = null;
-  }
 };
 
 // 下发配置 (触发二次确认)
@@ -803,6 +1047,7 @@ const openGatewayDialog = (gw?: Gateway) => {
     Object.assign(editingGw, {
       id: gw.id,
       name: gw.name || '',
+      groupName: gw.groupName || '',
       ip: gw.ip || '',
       managementPort: gw.managementPort || 80,
       port: gw.port || 9502,
@@ -815,9 +1060,14 @@ const openGatewayDialog = (gw?: Gateway) => {
       description: gw.description || ''
     });
   } else {
+    const defaultGroup =
+      selectedGroupKey.value !== '__ALL__' && selectedGroupKey.value !== '未分组'
+        ? selectedGroupKey.value
+        : '';
     Object.assign(editingGw, {
       id: undefined,
       name: '',
+      groupName: defaultGroup,
       ip: '172.17.213.205',
       managementPort: 80,
       port: 9502,
@@ -920,20 +1170,6 @@ const handleDeleteDevice = (dev: ControlledDevice) => {
 
 onMounted(async () => {
   await loadData();
-  // 初次加载后并行静默探活所有网关与在线从站，避免单网关离线串行阻塞
-  await Promise.allSettled(
-    gateways.value.map(async (gw) => {
-      await silentHeartbeatCheck(gw);
-      if (gw.status === 'ONLINE') {
-        await silentProbeSlavesForGw(gw.id);
-      }
-    })
-  );
-  startHeartbeatPolling();
-});
-
-onUnmounted(() => {
-  stopHeartbeatPolling();
 });
 </script>
 
@@ -941,7 +1177,191 @@ onUnmounted(() => {
 .device-view-container {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  height: calc(100vh - 96px);
+}
+
+.device-split-layout {
+  display: flex;
+  gap: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.device-split-layout.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.group-sidebar-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.group-resizer {
+  width: 14px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+}
+
+.group-resizer .resizer-grip {
+  width: 3px;
+  height: 44px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.25);
+  transition: all 0.15s ease;
+}
+
+.group-resizer:hover .resizer-grip,
+.group-resizer.active .resizer-grip {
+  background: var(--accent-cyan);
+  height: 72px;
+  box-shadow: 0 0 8px rgba(6, 182, 212, 0.55);
+}
+
+.group-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-color);
+  color: #f8fafc;
+  font-size: 14px;
+}
+
+.group-nav-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.group-nav-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.group-nav-item:hover {
+  background: #202d44;
+  border-color: var(--border-light);
+}
+
+.group-nav-item.active {
+  background: #173456;
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 12px rgba(6, 182, 212, 0.16);
+}
+
+.group-nav-item.is-draggable {
+  cursor: grab;
+}
+
+.group-nav-item.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.group-nav-item.drag-over-before {
+  border-top: 2px solid var(--accent-cyan);
+  box-shadow: 0 -2px 8px rgba(6, 182, 212, 0.35);
+}
+
+.group-nav-item.drag-over-after {
+  border-bottom: 2px solid var(--accent-cyan);
+  box-shadow: 0 2px 8px rgba(6, 182, 212, 0.35);
+}
+
+.group-nav-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.drag-handle {
+  font-size: 11px;
+  color: #64748b;
+  letter-spacing: -1px;
+  line-height: 1;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.group-nav-item:hover .drag-handle {
+  color: #94a3b8;
+}
+
+.group-nav-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-nav-item.active .group-nav-name {
+  color: #38bdf8;
+}
+
+.group-nav-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 0 6px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.group-nav-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+}
+
+.meta-online {
+  color: #34d399;
+}
+
+.meta-online.is-zero {
+  color: #64748b;
+}
+
+.meta-slaves {
+  color: #94a3b8;
+}
+
+.gateway-content-panel {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .top-nav-bar {

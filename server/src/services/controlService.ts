@@ -37,6 +37,20 @@ export class ControlService {
       throw new Error(`点位 [${point.name}] 为只读点位，禁止下发写入指令`);
     }
 
+    // 数值类型范围与合法性校验（防止开放 API 或绕过前端直调写入越界值）
+    if (point.dataType !== 'BOOLEAN') {
+      const numericValue = Number(value);
+      if (typeof value === 'boolean' || Number.isNaN(numericValue) || !Number.isFinite(numericValue)) {
+        throw new Error(`点位 [${point.name}] 需要有效数值，收到非法参数 [${value}]`);
+      }
+      if (point.minValue !== undefined && numericValue < point.minValue) {
+        throw new Error(`点位 [${point.name}] 下发值 [${numericValue}] 低于允许最小值 [${point.minValue}]`);
+      }
+      if (point.maxValue !== undefined && numericValue > point.maxValue) {
+        throw new Error(`点位 [${point.name}] 下发值 [${numericValue}] 超过允许最大值 [${point.maxValue}]`);
+      }
+    }
+
     // 4. 获取网关物理通讯参数端口与超时
     const port = gateway.port || 9502;
     const timeout = gateway.timeout || 2000;
@@ -151,6 +165,15 @@ export class ControlService {
     const timeout = gateway.timeout || 2000;
 
     for (const point of template.points) {
+      if (point.permission === 'WO') {
+        results[point.key] = {
+          success: false,
+          value: null,
+          writeOnly: true,
+          error: '只写点位不支持回读'
+        };
+        continue;
+      }
       try {
         const readRes = await modbusClientManager.executeSafeRead(
           gateway.id,
@@ -194,6 +217,7 @@ export class ControlService {
     if (gateway.status === 'OFFLINE') {
       device.status = 'OFFLINE';
       db.saveDevice(device);
+      wsManager.broadcastDeviceStatus(device.id, 'OFFLINE');
       return {
         success: false,
         status: 'OFFLINE',
@@ -232,6 +256,7 @@ export class ControlService {
       if (readRes.success) {
         device.status = 'ONLINE';
         db.saveDevice(device);
+        wsManager.broadcastDeviceStatus(device.id, 'ONLINE');
         return {
           success: true,
           status: 'ONLINE',
@@ -241,6 +266,7 @@ export class ControlService {
       } else {
         device.status = 'OFFLINE';
         db.saveDevice(device);
+        wsManager.broadcastDeviceStatus(device.id, 'OFFLINE');
         return {
           success: false,
           status: 'OFFLINE',
@@ -250,6 +276,7 @@ export class ControlService {
     } catch (e: any) {
       device.status = 'OFFLINE';
       db.saveDevice(device);
+      wsManager.broadcastDeviceStatus(device.id, 'OFFLINE');
       return {
         success: false,
         status: 'OFFLINE',

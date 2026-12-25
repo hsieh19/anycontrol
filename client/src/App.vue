@@ -86,20 +86,43 @@
   <!-- 2. 已登录状态：完整渲染工业控制管理控制台 (App Layout) -->
   <div v-else class="app-layout">
     <!-- Left Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" :class="{ collapsed: sidebarCollapsed }">
       <!-- Logo & Title -->
       <div class="brand-header">
-        <div class="brand-logo">
+        <div class="brand-logo" @click="sidebarCollapsed && toggleSidebar()" :title="sidebarCollapsed ? '展开侧边栏' : 'AnyControl'">
           <svg class="logo-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
             <polyline points="2 17 12 22 22 17"></polyline>
             <polyline points="2 12 12 17 22 12"></polyline>
           </svg>
         </div>
-        <div class="brand-text">
+        <div v-if="!sidebarCollapsed" class="brand-text">
           <h1>AnyControl</h1>
           <span class="brand-sub">工业设备控制与审计平台</span>
         </div>
+        <button
+          v-if="!sidebarCollapsed"
+          class="sidebar-toggle-btn"
+          title="向左收缩菜单栏"
+          @click="toggleSidebar"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Expand button when collapsed -->
+      <div v-if="sidebarCollapsed" class="sidebar-expand-row">
+        <button
+          class="sidebar-toggle-btn expand-only"
+          title="展开菜单栏"
+          @click="toggleSidebar"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="9 18 15 12 9 6"></polyline>
+          </svg>
+        </button>
       </div>
 
       <!-- Navigation Menu -->
@@ -107,6 +130,7 @@
         <div 
           class="menu-item" 
           :class="{ active: store.currentTab === 'control' }"
+          :title="sidebarCollapsed ? '控制管理界面' : ''"
           @click="store.currentTab = 'control'"
         >
           <div class="item-icon-box">
@@ -117,13 +141,14 @@
               <circle cx="12" cy="10" r="3"></circle>
             </svg>
           </div>
-          <span class="item-title">控制管理界面</span>
-          <span class="badge-dot" v-if="store.currentTab === 'control'"></span>
+          <span v-if="!sidebarCollapsed" class="item-title">控制管理界面</span>
+          <span class="badge-dot" v-if="!sidebarCollapsed && store.currentTab === 'control'"></span>
         </div>
 
         <div 
           class="menu-item" 
           :class="{ active: store.currentTab === 'devices' }"
+          :title="sidebarCollapsed ? '设备管理界面' : ''"
           @click="store.currentTab = 'devices'"
         >
           <div class="item-icon-box">
@@ -134,13 +159,14 @@
               <line x1="6" y1="18" x2="6.01" y2="18"></line>
             </svg>
           </div>
-          <span class="item-title">设备管理界面</span>
-          <span class="badge-dot" v-if="store.currentTab === 'devices'"></span>
+          <span v-if="!sidebarCollapsed" class="item-title">设备管理界面</span>
+          <span class="badge-dot" v-if="!sidebarCollapsed && store.currentTab === 'devices'"></span>
         </div>
 
         <div 
           class="menu-item" 
           :class="{ active: store.currentTab === 'protocols' }"
+          :title="sidebarCollapsed ? '协议管理界面' : ''"
           @click="store.currentTab = 'protocols'"
         >
           <div class="item-icon-box">
@@ -152,13 +178,14 @@
               <polyline points="10 9 9 9 8 9"></polyline>
             </svg>
           </div>
-          <span class="item-title">协议管理界面</span>
-          <span class="badge-dot" v-if="store.currentTab === 'protocols'"></span>
+          <span v-if="!sidebarCollapsed" class="item-title">协议管理界面</span>
+          <span class="badge-dot" v-if="!sidebarCollapsed && store.currentTab === 'protocols'"></span>
         </div>
 
         <div 
           class="menu-item" 
           :class="{ active: store.currentTab === 'users' }"
+          :title="sidebarCollapsed ? '用户管理界面' : ''"
           @click="store.currentTab = 'users'"
         >
           <div class="item-icon-box">
@@ -169,13 +196,14 @@
               <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
             </svg>
           </div>
-          <span class="item-title">用户管理界面</span>
-          <span class="badge-dot" v-if="store.currentTab === 'users'"></span>
+          <span v-if="!sidebarCollapsed" class="item-title">用户管理界面</span>
+          <span class="badge-dot" v-if="!sidebarCollapsed && store.currentTab === 'users'"></span>
         </div>
 
         <div 
           class="menu-item" 
           :class="{ active: store.currentTab === 'logs' }"
+          :title="sidebarCollapsed ? '操作日志审计' : ''"
           @click="store.currentTab = 'logs'"
         >
           <div class="item-icon-box">
@@ -184,15 +212,15 @@
               <polyline points="13 2 13 9 20 9"></polyline>
             </svg>
           </div>
-          <span class="item-title">操作日志审计</span>
-          <span class="live-tag" v-if="store.wsConnected">LIVE</span>
-          <span class="badge-dot" v-if="store.currentTab === 'logs'"></span>
+          <span v-if="!sidebarCollapsed" class="item-title">操作日志审计</span>
+          <span class="live-tag" v-if="!sidebarCollapsed && store.wsConnected">LIVE</span>
+          <span class="badge-dot" v-if="!sidebarCollapsed && store.currentTab === 'logs'"></span>
         </div>
       </nav>
 
       <!-- Sidebar Footer Status -->
       <div class="sidebar-footer">
-        <div class="system-status-box">
+        <div v-if="!sidebarCollapsed" class="system-status-box">
           <div class="status-row">
             <span class="status-dot online"></span>
             <span class="status-label">Modbus 串行排队引擎就绪</span>
@@ -202,23 +230,27 @@
             <span class="status-label">{{ store.wsConnected ? 'WebSocket 实时同步就绪' : 'WS 正在连接...' }}</span>
           </div>
         </div>
+        <div v-else class="collapsed-status-dots" :title="store.wsConnected ? 'Modbus 引擎与 WebSocket 均已就绪' : 'WebSocket 连接中'">
+          <span class="status-dot online"></span>
+          <span class="status-dot" :class="store.wsConnected ? 'online' : 'offline'"></span>
+        </div>
 
-        <div class="version-info">
+        <div v-if="!sidebarCollapsed" class="version-info">
           <span>v{{ store.appVersion }} Industrial Standard</span>
         </div>
 
         <!-- Current Operator Profile / Dropdown Menu -->
         <el-dropdown trigger="click" placement="top-start">
-          <div class="user-card-sidebar" title="点击展开用户操作菜单">
+          <div class="user-card-sidebar" :class="{ 'is-collapsed': sidebarCollapsed }" :title="`${store.currentUser.name} (${getRoleDisplayName(store.currentUser.role)})`">
             <div class="user-avatar-sm" :class="`role-${store.currentUser.role.toLowerCase()}`">
               <img v-if="store.currentUser.avatarUrl" :src="store.currentUser.avatarUrl" class="avatar-img" />
               <span v-else>{{ store.currentUser.name.charAt(0) }}</span>
             </div>
-            <div class="user-info-text">
+            <div v-if="!sidebarCollapsed" class="user-info-text">
               <span class="user-display-name">{{ store.currentUser.name }}</span>
               <span class="user-role-name">{{ getRoleDisplayName(store.currentUser.role) }}</span>
             </div>
-            <svg class="user-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg v-if="!sidebarCollapsed" class="user-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </div>
@@ -242,7 +274,17 @@
       <header class="top-header">
         <div class="header-left">
           <h2 class="view-title">{{ currentViewTitle }}</h2>
-          <span class="view-desc">{{ currentViewDescription }}</span>
+        </div>
+
+        <div class="header-center">
+          <el-input
+            v-if="store.currentTab === 'devices'"
+            v-model="store.deviceSearchText"
+            placeholder="搜索分组 / 网关名称 / 网关 IP / 从站名称..."
+            clearable
+            size="default"
+            class="header-search-input"
+          />
         </div>
 
         <div class="header-right">
@@ -276,7 +318,7 @@
           <!-- Page Primary Actions -->
           <div class="header-action-btn">
             <el-button 
-              v-if="store.currentTab === 'devices'" 
+              v-if="store.currentTab === 'devices' && store.canOperate" 
               type="primary" 
               size="default" 
               @click="store.triggerAddGateway()"
@@ -285,7 +327,7 @@
             </el-button>
 
             <el-button 
-              v-else-if="store.currentTab === 'protocols'" 
+              v-else-if="store.currentTab === 'protocols' && store.canOperate" 
               type="primary" 
               size="default" 
               @click="store.triggerAddProtocol()"
@@ -294,7 +336,7 @@
             </el-button>
 
             <el-button 
-              v-else-if="store.currentTab === 'users'" 
+              v-else-if="store.currentTab === 'users' && store.isAdmin" 
               type="primary" 
               size="default" 
               @click="store.triggerAddUser()"
@@ -459,6 +501,13 @@ import LogsView from './views/LogsView.vue';
 
 const store = useAppStore();
 
+// 左侧菜单栏收缩状态（持久化记忆）
+const sidebarCollapsed = ref(localStorage.getItem('anycontrol_sidebar_collapsed') === '1');
+const toggleSidebar = () => {
+  sidebarCollapsed.value = !sidebarCollapsed.value;
+  localStorage.setItem('anycontrol_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0');
+};
+
 // Backup & Restore Modal State
 const backupModalVisible = ref(false);
 const exporting = ref(false);
@@ -576,17 +625,6 @@ const currentViewTitle = computed(() => {
     case 'protocols': return '协议管理界面';
     case 'users': return '用户与权限管理';
     case 'logs': return '操作与安全审计日志';
-    default: return '';
-  }
-});
-
-const currentViewDescription = computed(() => {
-  switch (store.currentTab) {
-    case 'control': return '二级设备树导航、Modbus 指令安全下发、串行队列与闭环状态校验';
-    case 'devices': return '基于 IP 注册 Modbus TCP/IP 网关，基于 Slave ID 注册受控从站设备并绑定协议';
-    case 'protocols': return '连接协议参数维护（端口/波特率/校验位）与控制协议点位（功能码/地址/类型）自定义配置';
-    case 'users': return '管理操作员账号、分配受控设备访问白名单权限';
-    case 'logs': return '全生命周期操作记录追踪，WebSocket 实时广播与 CSV 格式化导出';
     default: return '';
   }
 });
@@ -776,26 +814,39 @@ onMounted(() => {
 
 /* Sidebar */
 .sidebar {
-  width: 250px;
-  min-width: 250px;
+  width: 244px;
+  min-width: 244px;
   background: var(--bg-secondary);
   border-right: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   user-select: none;
+  transition: width 0.2s ease, min-width 0.2s ease;
+}
+
+.sidebar.collapsed {
+  width: 64px;
+  min-width: 64px;
 }
 
 .brand-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 20px 18px;
+  gap: 10px;
+  padding: 16px 14px;
   border-bottom: 1px solid var(--border-color);
+  position: relative;
+}
+
+.sidebar.collapsed .brand-header {
+  justify-content: center;
+  padding: 14px 8px;
 }
 
 .brand-logo {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: linear-gradient(135deg, #0284c7, #06b6d4);
   display: flex;
@@ -803,6 +854,71 @@ onMounted(() => {
   justify-content: center;
   color: #fff;
   box-shadow: 0 0 12px rgba(6, 182, 212, 0.3);
+  cursor: pointer;
+}
+
+.brand-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-toggle-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 6px;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sidebar-toggle-btn:hover {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #38bdf8;
+}
+
+.sidebar-toggle-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sidebar-expand-row {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 2px;
+}
+
+.sidebar.collapsed .nav-menu {
+  padding: 12px 8px;
+}
+
+.sidebar.collapsed .menu-item {
+  justify-content: center;
+  padding: 11px 0;
+}
+
+.sidebar.collapsed .sidebar-footer {
+  padding: 12px 8px;
+  align-items: center;
+}
+
+.collapsed-status-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.user-card-sidebar.is-collapsed {
+  justify-content: center;
+  padding: 6px;
 }
 
 .logo-svg {
@@ -944,7 +1060,7 @@ onMounted(() => {
 }
 
 .top-header {
-  height: 64px;
+  height: 56px;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   padding: 0 24px;
@@ -955,19 +1071,28 @@ onMounted(() => {
 
 .header-left {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.header-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 0 24px;
+  min-width: 0;
+}
+
+.header-search-input {
+  width: 100%;
+  max-width: 360px;
 }
 
 .view-title {
   font-size: 17px;
   font-weight: 700;
   color: #ffffff;
-}
-
-.view-desc {
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 .header-right {

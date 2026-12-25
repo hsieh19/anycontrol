@@ -1,6 +1,6 @@
 # ⚡ AnyControl (工业智能网关与控制审计平台)
 
-[![Version: 1.0.4](https://img.shields.io/badge/Version-1.0.4-brightgreen.svg)](CHANGELOG.md)
+[![Version: 1.1.0](https://img.shields.io/badge/Version-1.1.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node: >=20](https://img.shields.io/badge/Node->=20-green.svg)](https://nodejs.org/)
 [![Gateway: AnyPort-ESP32](https://img.shields.io/badge/Gateway-AnyPort--ESP32-red.svg)](https://github.com/hsieh19/anyport-esp32)
@@ -22,15 +22,16 @@
 - **32位与字节序全兼容**：支持 `UINT32`、`INT32`、`FLOAT32` 跨双寄存器自动拆包/组包，支持 `ABCD`、`CDAB`、`BADC`、`DCBA` 四种字节序转换。
 - **总线串行排队器**：每个网关独立配置 `concurrency: 1` 的排队执行器，防止并发指令冲撞。
 
-### 3. 📝 全量操作审计与 WebSocket 实时广播
+### 3. 📝 全量操作审计、分组拓扑与 WebSocket 实时广播
 - **详细审计追溯**：记录操作员身份、变更前原始值、下发设定值、物理回读值、执行耗时（毫秒）及网关/从站 IP。
-- **全局实时推流**：基于 WebSocket 实时广播操作日志与设备在线状态。
+- **后端统一探活与实时推流**：后端内置 15 秒周期心跳与从站探活调度器，通过 WebSocket 实时广播操作日志、网关遥测与设备在线状态。
+- **工业级分组与高效检索**：支持网关自动分组、分组拖拽排序持久化、可收缩导航栏与可调宽拓扑树，控制面板与设备管理均支持多维度模糊搜索。
 
 ### 4. 🔐 严密安全体系与权限控制
-- **JWT 身份鉴权**：接口全量受 JWT 保护，支持密码哈希（`bcrypt`）安全存储。
-- **细粒度角色控制**：区分 `ADMIN`、`OPERATOR`、`AUDITOR`、`VIEWER` 角色权限。
-- **飞书 SSO 免登**：支持企业自建飞书应用扫码登录与 OAuth 授权免登。
-- **安全灾备**：系统全量配置一键导出与灾难恢复（仅限系统管理员）。
+- **JWT 身份鉴权**：接口全量受 JWT 保护，支持密码哈希（`bcrypt`）安全存储与后台密码重置，实时校验账号存在性与启用状态。
+- **细粒度角色与四级联动授权**：区分 `ADMIN`、`OPERATOR`、`AUDITOR`、`VIEWER` 角色权限并前后端一致隔离；支持按 `ALL / 分组 / 网关 / 从站` 四级联动勾选设备白名单。
+- **飞书 SSO 免登**：支持企业自建飞书应用扫码登录与 OAuth 授权免登，应用凭证支持数据库持久化。
+- **安全灾备**：系统全量配置一键导出与灾难恢复（仅限系统管理员，支持覆盖与去重合并）。
 
 ### 5. 🤖 开放 API 与本地 AI 自动化集成
 - **完整接口文档**：详见 [API.md](API.md)，提供 RESTful API、WebSocket 实时审计通道、Docker 多场景暴露指南及 Python / cURL 自动化示例。

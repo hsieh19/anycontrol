@@ -30,22 +30,21 @@ export function verifyToken(token: string): { user?: JwtPayload; error?: string;
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
 
-    // 实时同步数据库中用户的最新角色与启用状态，解决提权后 Token 角色滞后问题
+    // 实时同步数据库中用户的最新角色与启用状态，解决提权后 Token 角色滞后及已删账号残留问题
     const liveUser = db.getUserById(decoded.id);
-    if (liveUser) {
-      if (liveUser.status === 'DISABLED') {
-        return { error: '您的账号已被停用，请联系系统管理员', statusCode: 403 };
-      }
-      return {
-        user: {
-          id: liveUser.id,
-          username: liveUser.username,
-          role: liveUser.role
-        }
-      };
+    if (!liveUser) {
+      return { error: '用户账号不存在或已被删除，请重新登录', statusCode: 401 };
     }
-
-    return { user: decoded };
+    if (liveUser.status === 'DISABLED') {
+      return { error: '您的账号已被停用，请联系系统管理员', statusCode: 403 };
+    }
+    return {
+      user: {
+        id: liveUser.id,
+        username: liveUser.username,
+        role: liveUser.role
+      }
+    };
   } catch (e: any) {
     const msg = e.name === 'TokenExpiredError'
       ? '登录会话已过期（8小时），请重新登录'

@@ -17,10 +17,16 @@
             :class="{ active: selectedTpl?.id === tpl.id }"
             @click="selectedTpl = tpl"
           >
-            <div class="tpl-item-title">{{ tpl.name }}</div>
+            <el-tooltip
+              :content="tpl.description || '暂无模板描述'"
+              placement="bottom-start"
+              popper-class="tpl-desc-tooltip"
+              :show-after="200"
+            >
+              <div class="tpl-item-title">{{ tpl.name }}</div>
+            </el-tooltip>
             <div class="tpl-item-meta">
               <span class="text-cyan font-semibold">{{ tpl.points.length }} 个控制点位</span>
-              <span class="meta-desc text-muted">{{ tpl.description || '无描述' }}</span>
             </div>
           </div>
 
@@ -45,7 +51,7 @@
 
           <!-- Buttons Group: 添加控制点位 + 编辑模板 + 删除模板 -->
           <div class="head-right">
-            <el-button type="success" size="default" @click="openPointDialog()">
+            <el-button v-if="store.canOperate" type="success" size="default" @click="openPointDialog()">
               <svg class="icon-btn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -53,11 +59,11 @@
               添加控制点位
             </el-button>
 
-            <el-button type="primary" plain size="default" @click="openTplDialog(selectedTpl)">
+            <el-button v-if="store.canOperate" type="primary" plain size="default" @click="openTplDialog(selectedTpl)">
               编辑模板名称
             </el-button>
 
-            <el-button type="danger" plain size="default" @click="handleDeleteTpl(selectedTpl)">
+            <el-button v-if="store.isAdmin" type="danger" plain size="default" @click="handleDeleteTpl(selectedTpl)">
               删除模板
             </el-button>
           </div>
@@ -122,7 +128,7 @@
               </template>
             </el-table-column>
 
-            <el-table-column label="操作" width="140" fixed="right">
+            <el-table-column v-if="store.canOperate" label="操作" width="140" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" type="primary" link @click="openPointDialog(row)">编辑</el-button>
                 <el-button size="small" type="danger" link @click="handleDeletePoint(row)">移除</el-button>
@@ -291,6 +297,24 @@
                     <el-radio value="RO">只读 (RO)</el-radio>
                     <el-radio value="WO">只写 (WO)</el-radio>
                   </el-radio-group>
+                </el-form-item>
+              </el-col>
+            </el-row>
+
+            <el-row :gutter="12" v-if="editingPoint.dataType !== 'BOOLEAN'">
+              <el-col :span="8">
+                <el-form-item label="最小值 (Min)">
+                  <el-input-number v-model="editingPoint.minValue" :controls="false" placeholder="不限" style="width: 100%" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="最大值 (Max)">
+                  <el-input-number v-model="editingPoint.maxValue" :controls="false" placeholder="不限" style="width: 100%" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="步进 (Step)">
+                  <el-input-number v-model="editingPoint.step" :min="0.0001" :controls="false" placeholder="自动" style="width: 100%" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -831,6 +855,20 @@ const savePointForm = async () => {
   const pointId = editingPoint.id || `pt-${Date.now().toString(36)}`;
   const is32Bit = ['FLOAT32', 'UINT32', 'INT32'].includes(editingPoint.dataType || '');
   const trimmedDesc = (editingPoint.description || '').trim();
+  const minVal = typeof editingPoint.minValue === 'number' && !Number.isNaN(editingPoint.minValue)
+    ? editingPoint.minValue
+    : undefined;
+  const maxVal = typeof editingPoint.maxValue === 'number' && !Number.isNaN(editingPoint.maxValue)
+    ? editingPoint.maxValue
+    : undefined;
+  const stepVal = typeof editingPoint.step === 'number' && !Number.isNaN(editingPoint.step) && editingPoint.step > 0
+    ? editingPoint.step
+    : undefined;
+
+  if (minVal !== undefined && maxVal !== undefined && minVal > maxVal) {
+    ElMessage.warning('点位最小值不能大于最大值');
+    return;
+  }
 
   const newPoint: ControlPoint = {
     id: pointId,
@@ -845,9 +883,9 @@ const savePointForm = async () => {
     scale: Number(editingPoint.scale) || 1,
     unit: editingPoint.unit || '',
     permission: editingPoint.permission as any,
-    ...(editingPoint.minValue !== undefined ? { minValue: editingPoint.minValue } : {}),
-    ...(editingPoint.maxValue !== undefined ? { maxValue: editingPoint.maxValue } : {}),
-    ...(editingPoint.step !== undefined ? { step: editingPoint.step } : {}),
+    ...(minVal !== undefined ? { minValue: minVal } : {}),
+    ...(maxVal !== undefined ? { maxValue: maxVal } : {}),
+    ...(stepVal !== undefined ? { step: stepVal } : {}),
     defaultValue: editingPoint.defaultValue !== undefined
       ? editingPoint.defaultValue
       : (editingPoint.dataType === 'BOOLEAN' ? false : 0)

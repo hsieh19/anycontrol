@@ -73,7 +73,7 @@ Authorization: Bearer <JWT_TOKEN>
 ```
 
 - Token 有效期：**8 小时**；过期后接口返回 `401`，调用方重新调用 `POST /api/auth/login` 获取新 Token 即可。
-- 后端每次鉴权会实时校验数据库中的用户角色与启用状态（账号被冻结会立即返回 `403`）。
+- 后端每次鉴权会实时校验数据库中的用户存在性、角色与启用状态（账号被删除会立即返回 `401`，被冻结会立即返回 `403`）。
 
 ### 3. 角色权限矩阵
 
@@ -138,7 +138,7 @@ Authorization: Bearer <JWT_TOKEN>
 查询是否启用飞书 SSO 配置。
 
 #### `POST /api/feishu/config`（`ADMIN`）
-更新飞书应用凭证：`{ "appId": "...", "appSecret": "..." }`。
+更新并持久化飞书应用凭证（保存至 SQLite `system_settings` 表，服务重启不丢失）：`{ "appId": "...", "appSecret": "..." }`。
 
 #### `POST /api/feishu/login`（公开）
 飞书 OAuth 授权码换取本地 JWT：`{ "code": "..." }`。
@@ -157,7 +157,9 @@ Authorization: Bearer <JWT_TOKEN>
       {
         "id": "gw-msmwv407",
         "name": "CR402",
+        "groupName": "B202 机房",
         "ip": "172.17.213.218",
+        "managementPort": 80,
         "port": 9502,
         "status": "ONLINE",
         "latencyMs": 42,
@@ -180,14 +182,15 @@ Authorization: Bearer <JWT_TOKEN>
   ```
 
 #### `GET /api/device-points/:deviceId`（已登录）
-批量读取指定从站设备的所有控制点位当前物理值（若所属网关离线会快速返回失败，不阻塞超时）。
+批量读取指定从站设备的所有控制点位当前物理值（若所属网关离线会快速返回失败，不阻塞超时；`WO` 只写点位会自动跳过总线读取并返回 `writeOnly: true`）。
 - 响应示例：
   ```json
   {
     "success": true,
     "data": {
       "on/off": { "success": true, "value": 1 },
-      "set_RAT": { "success": true, "value": 24.5 }
+      "set_RAT": { "success": true, "value": 24.5 },
+      "alarm_reset": { "success": false, "value": null, "writeOnly": true, "error": "只写点位不支持回读" }
     }
   }
   ```
@@ -202,7 +205,7 @@ Authorization: Bearer <JWT_TOKEN>
     "value": 23.5
   }
   ```
-  - `value`：开关量（`BOOLEAN`）传 `true`/`false`；数值型（`UINT16`/`INT16`/`UINT32`/`INT32`/`FLOAT32`）传工程值（已换算倍率后的数值，例如 `23.5` ℃）。
+  - `value`：开关量（`BOOLEAN`）传 `true`/`false`；数值型（`UINT16`/`INT16`/`UINT32`/`INT32`/`FLOAT32`）传工程值（已换算倍率后的数值，例如 `23.5` ℃）。服务端会自动校验数值合法性及点位 `minValue` / `maxValue` 上下限，越界将直接拒绝下发。
   - 审计操作员由服务端根据 JWT 自动识别当前用户真实姓名，无需伪造 `operator`。
 - 成功响应（HTTP 200）：
   ```json
@@ -239,9 +242,11 @@ Authorization: Bearer <JWT_TOKEN>
 
 | 方法 | 路径 | 权限 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/gateways` | 已登录 | 获取全部网关列表 |
-| `POST` | `/api/gateways` | `ADMIN` / `OPERATOR` | 新增或更新网关配置（传入 `id` 为更新） |
-| `DELETE` | `/api/gateways/:id` | `ADMIN` / `OPERATOR` | 删除网关及其下挂从站 |
+| `GET` | `/api/gateways` | 已登录 | 获取全部网关列表（含 `groupName` 所属分组与遥测指标） |
+| `POST` | `/api/gateways` | `ADMIN` / `OPERATOR` | 新增或更新网关配置（更新时自动保留运行时状态与遥测；IP/端口变更自动释放旧 TCP 连接） |
+| `DELETE` | `/api/gateways/:id` | `ADMIN` / `OPERATOR` | 删除网关及其下挂从站（自动释放关联 TCP 连接） |
+| `GET` | `/api/gateway-groups/order` | 已登录 | 获取持久化的网关分组排序列表 (`string[]`) |
+| `POST` | `/api/gateway-groups/order` | `ADMIN` / `OPERATOR` | 保存自定义网关分组顺序：`{ "order": ["B202 机房", "动力站"] }` |
 | `POST` | `/api/gateways/:id/test` | 已登录 | 探测网关 HTTP 管理端口心跳与遥测（含 5s 超时与连续 3 次失败防抖） |
 | `POST` | `/api/gateways/:id/push-config` | `ADMIN` / `OPERATOR` | 将串口/超时/心跳参数热下发至现场 AnyPort-ESP32 网关 |
 | `POST` | `/api/gateways/:id/pull-config` | 已登录 | 从现场网关拉取最新硬件遥测与双主站帧统计 |
@@ -293,7 +298,7 @@ Authorization: Bearer <JWT_TOKEN>
 | 方法 | 路径 | 权限 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/users` | 已登录 | 获取用户列表（已脱敏，不含密码） |
-| `POST` | `/api/users` | `ADMIN` | 新增或更新用户（禁止降权/停用最后一位活跃管理员） |
+| `POST` | `/api/users` | `ADMIN` | 新增或更新用户（校验 `username` 唯一性，支持传入 `password` 设置/重置密码；禁止降权/停用最后一位活跃管理员） |
 | `DELETE` | `/api/users/:id` | `ADMIN` | 删除用户（禁止删除自身及最后一位活跃管理员） |
 | `GET` | `/api/logs` | 已登录 | 查询操作审计日志，支持 Query 参数：`limit`（默认 200）、`operator`、`status`（`SUCCESS`/`FAILED`）、`keyword` |
 | `DELETE` | `/api/logs` | `ADMIN` | 清空审计日志 |
@@ -305,7 +310,7 @@ Authorization: Bearer <JWT_TOKEN>
 | 方法 | 路径 | 权限 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/system/backup` | `ADMIN` | 导出全量配置与最近 1000 条审计日志 JSON |
-| `POST` | `/api/system/restore` | `ADMIN` | 导入恢复配置：`{ "backupData": {...}, "mode": "OVERWRITE" \| "MERGE" }` |
+| `POST` | `/api/system/restore` | `ADMIN` | 导入恢复配置：`{ "backupData": {...}, "mode": "OVERWRITE" \| "MERGE" }`（`MERGE` 模式审计日志自动去重） |
 
 ---
 
@@ -317,7 +322,8 @@ Authorization: Bearer <JWT_TOKEN>
 - 服务端推送消息类型：
   - `CONNECTED`：连接就绪通知
   - `AUDIT_LOG`：任意操作员（含 AI）执行 `POST /api/control` 后实时广播完整 `AuditLog` 对象
-  - `DEVICE_STATUS`：设备在线状态变更推送
+  - `GATEWAY_STATUS`：后端心跳调度器（15 秒周期）或手动探测后实时推送网关在线状态与遥测（`gatewayId`、`status`、`latencyMs`、`wifiRssi`、`ramUsage`、`chipTemp`、`firmwareVersion`、`lastSyncTime`）
+  - `DEVICE_STATUS`：后端从站探活后实时推送受控设备在线状态变更（`deviceId`、`status`）
 
 ---
 

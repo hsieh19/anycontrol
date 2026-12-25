@@ -25,6 +25,7 @@ import http from 'http';
 import cors from 'cors';
 import { apiRouter } from './routes';
 import { wsManager } from './infrastructure/wsServer';
+import { heartbeatScheduler } from './services/heartbeatScheduler';
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -38,6 +39,19 @@ app.use('/api', apiRouter);
 // 健康检查
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
+});
+
+// 全局 Express 错误处理中间件，防止未捕获路由异常挂起或泄露内部堆栈
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error('[HTTP Error]', err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status = err?.status || err?.statusCode || 500;
+  res.status(status).json({
+    success: false,
+    message: err?.message || '服务器内部错误'
+  });
 });
 
 // 托管前端静态资源 (生产环境单容器部署)
@@ -69,6 +83,7 @@ async function bootstrap() {
       console.log(` 本地回环访问: http://127.0.0.1:${port}/api`);
       console.log(` 实时审计 WebSocket: ws://127.0.0.1:${port}/ws`);
       console.log(`====================================================`);
+      heartbeatScheduler.start();
     });
   } catch (err) {
     console.error('服务启动失败:', err);

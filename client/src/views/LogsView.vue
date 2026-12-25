@@ -7,16 +7,16 @@
           <span class="label">操作员：</span>
           <el-input 
             v-model="filters.operator" 
-            placeholder="搜索操作员姓名..." 
+            placeholder="操作员姓名..." 
             clearable 
             size="small" 
-            style="width: 160px"
+            style="width: 130px"
           />
         </div>
 
         <div class="filter-item">
           <span class="label">执行状态：</span>
-          <el-select v-model="filters.status" placeholder="全部状态" clearable size="small" style="width: 130px">
+          <el-select v-model="filters.status" placeholder="全部状态" clearable size="small" style="width: 115px">
             <el-option label="全部状态" value="" />
             <el-option label="成功 (SUCCESS)" value="SUCCESS" />
             <el-option label="失败 (FAILED)" value="FAILED" />
@@ -27,10 +27,10 @@
           <span class="label">关键字：</span>
           <el-input 
             v-model="filters.keyword" 
-            placeholder="搜索设备/点位/寄存器..." 
+            placeholder="设备/点位/寄存器..." 
             clearable 
             size="small" 
-            style="width: 200px"
+            style="width: 165px"
           />
         </div>
 
@@ -45,7 +45,7 @@
       <div class="right-actions">
         <div class="ws-status-badge" :class="{ connected: store.wsConnected }">
           <span class="ws-pulse"></span>
-          <span>{{ store.wsConnected ? '实时 WebSocket 审计流已同步' : 'WebSocket 连接中...' }}</span>
+          <span>{{ store.wsConnected ? 'WS 实时同步' : 'WS 连接中...' }}</span>
         </div>
 
         <el-button type="success" plain size="small" @click="exportCSV">
@@ -57,7 +57,7 @@
           导出 CSV
         </el-button>
 
-        <el-button type="danger" plain size="small" @click="handleClearLogs">
+        <el-button v-if="store.isAdmin" type="danger" plain size="small" @click="handleClearLogs">
           清空日志
         </el-button>
       </div>
@@ -69,81 +69,89 @@
         :data="filteredLogs" 
         stripe 
         style="width: 100%" 
-        height="calc(100vh - 200px)"
+        height="calc(100vh - 185px)"
         :row-class-name="tableRowClassName"
       >
-        <el-table-column prop="timestamp" label="操作时间" width="180">
+        <el-table-column prop="timestamp" label="操作时间" width="118">
           <template #default="{ row }">
-            <span class="font-mono text-xs">{{ formatTime(row.timestamp) }}</span>
+            <div class="time-cell font-mono">
+              <span>{{ formatDatePart(row.timestamp) }}</span>
+              <span class="time-sub">{{ formatTimePart(row.timestamp) }}</span>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column prop="operator" label="操作员" width="160">
+        <el-table-column prop="operator" label="操作员" width="110" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="font-semibold">{{ formatOperator(row.operator) }}</span>
+            <div class="operator-cell">
+              <span class="font-semibold text-ellipsis">{{ parseOperatorDisplay(row.operator).name }}</span>
+              <span v-if="parseOperatorDisplay(row.operator).role" class="operator-role text-ellipsis">
+                {{ parseOperatorDisplay(row.operator).role }}
+              </span>
+            </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="目标设备与网关" min-width="240">
+        <el-table-column label="目标设备与网关" min-width="245" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="target-dev-cell">
-              <span class="font-semibold">{{ row.deviceName }} (从站 {{ row.slaveId }})</span>
-              <span class="gw-sub text-muted font-mono">
+              <span class="font-semibold text-ellipsis">{{ row.deviceName }} (#{{ row.slaveId }})</span>
+              <span class="gw-sub text-muted font-mono text-ellipsis">
                 {{ row.gatewayName }} <span class="gw-ip-text">({{ row.gatewayIp || getGatewayIp(row.gatewayId) || '-' }})</span>
               </span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="控制点位 / 寄存器" min-width="180">
+        <el-table-column label="控制点位 / 寄存器" width="165" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="point-cell">
-              <span class="text-cyan font-semibold">{{ row.pointName }}</span>
+              <span class="text-cyan font-semibold text-ellipsis">{{ row.pointName }}</span>
               <span class="addr-sub font-mono text-muted">Addr: {{ row.address }} (FC 0{{ row.functionCode }})</span>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column prop="previousValue" label="修改前原始值" width="130">
+        <el-table-column prop="previousValue" label="原始值" width="84" align="center">
           <template #default="{ row }">
-            <span class="font-mono text-muted-val" v-if="row.previousValue !== null && row.previousValue !== undefined">
+            <span class="font-mono text-muted-val nowrap-cell" v-if="row.previousValue !== null && row.previousValue !== undefined">
               {{ formatLogVal(row.previousValue) }}
             </span>
             <span v-else class="text-muted font-mono">-</span>
           </template>
         </el-table-column>
 
-        <el-table-column prop="value" label="下发写入值" width="130">
+        <el-table-column prop="value" label="写入值" width="84" align="center">
           <template #default="{ row }">
-            <span class="font-mono font-bold text-amber">{{ formatLogVal(row.value) }}</span>
+            <span class="font-mono font-bold text-amber nowrap-cell">{{ formatLogVal(row.value) }}</span>
           </template>
         </el-table-column>
 
-        <el-table-column prop="readbackValue" label="闭环回读值" width="130">
+        <el-table-column prop="readbackValue" label="回读值" width="84" align="center">
           <template #default="{ row }">
-            <span class="font-mono text-emerald" v-if="row.readbackValue !== null && row.readbackValue !== undefined">
+            <span class="font-mono text-emerald nowrap-cell" v-if="row.readbackValue !== null && row.readbackValue !== undefined">
               {{ formatLogVal(row.readbackValue) }}
             </span>
             <span v-else class="text-muted font-mono">-</span>
           </template>
         </el-table-column>
 
-        <el-table-column prop="executionTimeMs" label="耗时" width="90">
+        <el-table-column prop="executionTimeMs" label="耗时" width="78" align="center">
           <template #default="{ row }">
-            <span class="font-mono text-xs" v-if="row.executionTimeMs !== undefined">{{ row.executionTimeMs }}ms</span>
+            <span class="font-mono text-xs nowrap-cell" v-if="row.executionTimeMs !== undefined">{{ row.executionTimeMs }}ms</span>
             <span v-else>-</span>
           </template>
         </el-table-column>
 
-        <el-table-column prop="status" label="执行状态" width="110">
+        <el-table-column prop="status" label="状态" width="76" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 'SUCCESS' ? 'success' : 'danger'" size="small">
-              {{ row.status === 'SUCCESS' ? '成功 SUCCESS' : '失败 FAILED' }}
+              {{ row.status === 'SUCCESS' ? '成功' : '失败' }}
             </el-tag>
           </template>
         </el-table-column>
 
-        <el-table-column prop="errorMsg" label="校验详情 / 错误日志" min-width="220">
+        <el-table-column prop="errorMsg" label="校验详情 / 错误日志" min-width="225" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.errorMsg" class="error-text font-mono">{{ row.errorMsg }}</span>
             <span v-else-if="row.status === 'SUCCESS'" class="success-text">物理状态回读匹配，总线应答正常</span>
@@ -196,7 +204,7 @@ const resetFilters = () => {
 const getGatewayIp = (gwId: string) => {
   const gw = store.deviceTree.find(g => g.id === gwId);
   if (gw) {
-    return `${gw.ip}:${gw.port || 502}`;
+    return `${gw.ip}:${gw.port || 9502}`;
   }
   return '';
 };
@@ -217,21 +225,51 @@ const filteredLogs = computed(() => {
   return deduped.sort((a, b) => b.id - a.id);
 });
 
+const getRoleLabel = (role?: string) => {
+  switch (role) {
+    case 'ADMIN': return '系统管理员';
+    case 'OPERATOR': return '现场操作员';
+    case 'AUDITOR': return '安全审计员';
+    case 'VIEWER': return '只读观察员';
+    default: return role || '';
+  }
+};
+
+const parseOperatorDisplay = (operator: string): { name: string; role: string } => {
+  if (!operator) return { name: '-', role: '' };
+  const matched = store.users.find(u => u.username === operator || u.name === operator);
+  const rawName = matched?.name || operator;
+  const bracketMatch = rawName.match(/^(.+?)\s*[（(]([^）)]+)[）)]$/);
+  const cleanName = bracketMatch ? bracketMatch[1].trim() : rawName;
+  const roleText = matched?.role ? getRoleLabel(matched.role) : (bracketMatch ? bracketMatch[2].trim() : '');
+  // 若姓名与角色完全相同（如“系统管理员”），第二行保留括号标识或省略重复
+  if (roleText === cleanName) {
+    return { name: cleanName, role: bracketMatch ? bracketMatch[2].trim() : '' };
+  }
+  return { name: cleanName, role: roleText };
+};
+
 const formatOperator = (operator: string) => {
   if (!operator) return '-';
   const matched = store.users.find(u => u.username === operator);
   return matched?.name || operator;
 };
 
-const formatTime = (ts: string) => {
+const formatDatePart = (ts: string) => {
   if (!ts) return '-';
   const d = new Date(ts);
-  return d.toLocaleString('zh-CN', { hour12: false });
+  return d.toLocaleDateString('zh-CN');
+};
+
+const formatTimePart = (ts: string) => {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return d.toLocaleTimeString('zh-CN', { hour12: false });
 };
 
 const formatLogVal = (val: any) => {
   if (typeof val === 'boolean') {
-    return val ? 'TRUE (1)' : 'FALSE (0)';
+    return val ? 'ON (1)' : 'OFF (0)';
   }
   return val;
 };
@@ -377,10 +415,44 @@ onMounted(() => {
   padding: 16px;
 }
 
+.time-cell {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.time-sub {
+  color: #cbd5e1;
+}
+
+.operator-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.operator-role {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
 .target-dev-cell, .point-cell {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nowrap-cell {
+  white-space: nowrap;
 }
 
 .gw-sub, .addr-sub {

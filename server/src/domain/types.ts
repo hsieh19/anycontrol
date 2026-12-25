@@ -1,6 +1,7 @@
 export interface Gateway {
   id: string;
   name: string;
+  groupName?: string;      // 所属分组名称 (留空归入未分组)
   ip: string;
   managementPort: number; // 心跳与参数同步管理端口 (默认 80)
   port?: number;           // Modbus TCP Server 端口 (默认 9502)

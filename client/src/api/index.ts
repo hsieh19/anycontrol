@@ -27,11 +27,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   (error) => {
-    if (error.response?.status === 401) {
+    const reqUrl: string = error.config?.url || '';
+    const isAuthEndpoint = reqUrl.includes('/auth/login') || reqUrl.includes('/feishu/login');
+    if (error.response?.status === 401 && !isAuthEndpoint) {
+      const hadToken = Boolean(localStorage.getItem('anycontrol_token'));
       localStorage.removeItem('anycontrol_token');
       localStorage.removeItem('anycontrol_user');
-      // 避免在登录页触发死循环
-      if (!window.location.href.includes('/login')) {
+      // 仅在已有登录态且非登录接口返回 401 时刷新回到登录页，避免登录失败时刷屏重载
+      if (hadToken) {
         window.location.reload();
       }
     }
@@ -138,6 +141,16 @@ export const deleteDevice = async (id: string) => {
 
 export const getDeviceTree = async () => {
   const res = await api.get<{ success: boolean; data: DeviceTreeNode[] }>('/device-tree');
+  return res.data.data;
+};
+
+export const getGatewayGroupOrder = async () => {
+  const res = await api.get<{ success: boolean; data: string[] }>('/gateway-groups/order');
+  return res.data.data;
+};
+
+export const saveGatewayGroupOrder = async (order: string[]) => {
+  const res = await api.post<{ success: boolean; data: string[] }>('/gateway-groups/order', { order });
   return res.data.data;
 };
 

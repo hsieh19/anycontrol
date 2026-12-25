@@ -122,8 +122,24 @@ class ModbusClientManager {
         console.error(`[Modbus Client] 连接网关 ${gatewayId} (${ip}:${port}) 失败:`, err.message);
         throw new Error(`无法连接到网关 [${ip}:${port}]: ${err.message}`);
       }
+    } else {
+      // 复用已有连接时刷新超时配置，防止探活超时与业务超时互相污染
+      client.setTimeout(timeout);
     }
     return client;
+  }
+
+  /**
+   * 主动关闭并清理指定网关的所有缓存 TCP 连接（用于网关修改 IP/端口或删除时释放句柄）
+   */
+  public closeGatewayConnections(gatewayId: string): void {
+    const prefix = `${gatewayId}:`;
+    for (const [key, client] of this.clients.entries()) {
+      if (key.startsWith(prefix)) {
+        try { client.close(() => {}); } catch (_) {}
+        this.clients.delete(key);
+      }
+    }
   }
 
   public async executeSafeWrite(
@@ -158,9 +174,13 @@ class ModbusClientManager {
       }
 
       try {
-        if (point.functionCode === 5 || point.dataType === "BOOLEAN") {
+        if (point.functionCode === 5 || point.functionCode === 15 || point.dataType === "BOOLEAN") {
           const boolVal = Boolean(targetValue);
-          await client.writeCoil(point.address, boolVal);
+          if (point.functionCode === 15) {
+            await client.writeCoils(point.address, [boolVal]);
+          } else {
+            await client.writeCoil(point.address, boolVal);
+          }
 
           if (point.permission !== "WO") {
             const readRes = await client.readCoils(point.address, 1);
